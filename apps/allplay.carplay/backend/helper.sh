@@ -21,7 +21,11 @@ STAGED_VER="${DATA_DIR}/staged.version"
 LOCK_DIR="${RUN_DIR}/.stage.lock"
 
 mkdir -p "$DATA_DIR" "$RUN_DIR" 2>/dev/null || true
+[ -d "$(dirname "$LOG")" ] && [ -w "$(dirname "$LOG")" ] || LOG="/tmp/allplay-control.log"
 exec 2>>"$LOG"
+# PlaidBox 的 exec 通道是 `timeout ... 2>&1`，stderr 会被合并进 stdout；
+# 这里把真 stdout 存到 fd3，再把 1 指向日志，保证调用方只收到最后那一行 JSON。
+exec 3>&1 1>&2
 
 log() { printf '%s %s\n' "$(date -Iseconds)" "$*" >>"$LOG" 2>/dev/null || true; }
 set_err() { printf '%s\n' "$1" >"$LAST_ERR" 2>/dev/null || true; log "ERROR $1"; }
@@ -145,7 +149,17 @@ print_status() {
     last_start="$(cat "$LAST_START" 2>/dev/null | tr -d '[:space:]')"
     ctx="${1:-status}"
     printf '{"ok":true,"context":"%s","app_id":"%s","payload_version":"%s","staged_version":"%s","staged":%s,"running":%s,"pids":"%s","phone_state":%s,"pair_files":%s,"last_start_epoch":"%s","last_error":"%s","log_tail":"%s"}\n' \
-        "$ctx" "$APP_ID" "$pv" "$sv" "$staged" "$running" "$pids" "$have_state" "$pair_n" "$last_start" "$last_err" "$tail"
+        "$ctx" "$APP_ID" "$pv" "$sv" "$staged" "$running" "$pids" "$have_state" "$pair_n" "$last_start" "$last_err" "$tail" >&3
+}
+
+# 把耗时操作甩到后台，父进程立刻返回状态，绕开 exec 通道的 12s 硬超时
+start_detached() {
+    local self="$0"
+    [ -f "$self" ] || self="$PKG_DIR/backend/helper.sh"
+    ( setsid /bin/bash "$self" do-start >/dev/null 2>&1 & ) 2>/dev/null \
+        || ( nohup /bin/bash "$self" do-start >/dev/null 2>&1 & ) 2>/dev/null \
+        || /bin/bash "$self" do-start >/dev/null 2>&1 &
+    return 0
 }
 
 cooldown_ok() {
@@ -176,15 +190,21 @@ case "$CMD" in
         exit 0
         ;;
     start)
-        start_allplay
+        # exec 通道有 12s 硬超时，而 restart_media.sh 注入 ptrace 通常要十几秒；
+        # 所以这里立刻返回，把真正的启动丢到后台，前端靠轮询 status 看结果。
+        start_detached
         print_status command
+        ;;
+    do-start)
+        start_allplay || true
+        exit 0
         ;;
     restart|repair)
         sync_state_out
         [ "$CMD" = "repair" ] && stage_payload force >/dev/null 2>&1
         stop_allplay
         sleep 1
-        start_allplay
+        start_detached
         print_status command
         ;;
     stop)
@@ -209,7 +229,7 @@ case "$CMD" in
         exit 0
         ;;
     *)
-        printf '{"ok":false,"error":"UNKNOWN_COMMAND"}\n'
+        printf '{"ok":false,"error":"UNKNOWN_COMMAND"}\n' >&3
         ;;
 esac
 exit 0

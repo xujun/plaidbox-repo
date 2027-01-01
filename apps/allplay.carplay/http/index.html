@@ -182,8 +182,22 @@
       const r = await bridge.execHost(null, args);
       if(!r) return {ok:false,error:"NO_REPLY"};
       const txt = String(r.stdout || "").trim();
+      // PlaidBox 的 exec 通道会把 stderr 并进 stdout，且超时可能只吐出半截；
+      // 所以不整段 parse，而是从后往前找第一行能解析成 JSON 的。
       let data = null;
-      try{ data = JSON.parse(txt); }catch(e){ return {ok:false,error:"BAD_RESPONSE",raw:txt.slice(-160)}; }
+      const lines = txt ? txt.split(/\r?\n/) : [];
+      for(let i = lines.length - 1; i >= 0 && !data; i--){
+        const s = lines[i].trim();
+        if(s.charAt(0) !== "{") continue;
+        try{ data = JSON.parse(s); }catch(e){}
+      }
+      if(!data && txt){
+        try{ data = JSON.parse(txt); }catch(e){}
+      }
+      if(!data){
+        return {ok:false, error:"BAD_RESPONSE", raw:(txt || "(空)").slice(-800),
+                exit:r.exit_code, uid:r.uid, bridgeOk:r.ok};
+      }
       if(data && data.ok === false && !data.error) data.error = "HELPER_FAILED";
       return data;
     }catch(e){ return {ok:false,error:"BRIDGE_ERROR"}; }
@@ -195,7 +209,10 @@
       $("statState").textContent = "伴生服务未就绪";
       $("heroTitle").textContent = "无法连接伴生服务";
       $("heroSub").textContent = errText(st && st.error);
-      $("logBox").textContent = (st && st.raw) || "暂无日志。";
+      $("logBox").textContent = (st && (st.raw || st.log_tail)) || "暂无日志。";
+      if(st && st.raw && st.exit !== undefined){
+        $("logBox").textContent = "exit=" + st.exit + " uid=" + st.uid + " bridgeOk=" + st.bridgeOk + "\n--- 原始返回 ---\n" + st.raw;
+      }
       $("statPayload").textContent = "—";
       $("statStaged").textContent = "—";
       $("statProc").textContent = "—";
@@ -248,7 +265,13 @@
     render();
     setBusy(false);
     if(res && res.ok){
-      toast(label + "完成", "ok");
+      const async_cmd = (cmd === "start" || cmd === "restart" || cmd === "repair");
+      toast(async_cmd ? (label + "已提交，后台执行中…") : (label + "完成"), "ok");
+      if(async_cmd){
+        setTimeout(() => loadStatus(false), 3000);
+        setTimeout(() => loadStatus(false), 9000);
+        setTimeout(() => loadStatus(false), 18000);
+      }
     }else{
       toast(errText(res && res.error), "err");
       await loadStatus(false);
