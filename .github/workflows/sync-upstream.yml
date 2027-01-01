@@ -1,8 +1,11 @@
 name: sync-upstream
 
-# 上游（作者）发新版后，自动把包换进 apps/allplay.carplay/payload/、自增版本号并提交，
-# 由既有 publish-repo 工作流打包签名 → Pages 更新 → 车上商店点“更新”即可。
-# 需要仓库 Secret：REPO_SIGNING_KEY（打包签名用，已有）。
+# 作者（上游）发新版后：比对 payload/VERSION，取包 → 换 payload → 版本号 +1 → 提交，
+# 再由已有的 publish-repo 工作流打包签名发 Pages，车上商店点“更新”即可。
+# 上游没有预编译资产时不会乱发布，只把该 commit 记到 upstream-pending.txt 作为待处理标记。
+#
+# 需要的仓库 Secret：REPO_SIGNING_KEY（打包签名，已有）
+# 可选仓库 Variable：ENABLE_CI_BUILD=true 时允许由 CI 从源码构建（首次需手动验证一次）
 
 on:
   schedule:
@@ -46,9 +49,10 @@ jobs:
           # payload/VERSION 存的是上游短 sha，所以比对短 sha
           if [ "$short" = "$have" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "已是最新：$have" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "changed: $have -> $short" >> "$GITHUB_STEP_SUMMARY"
+            echo "上游有更新：$have -> $short" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   fetch:
@@ -58,15 +62,14 @@ jobs:
     outputs:
       mode: ${{ steps.get.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
       - id: get
         env:
           REF: ${{ needs.detect.outputs.ref }}
         run: |
           set -eu
-          short=$(echo "$REF" | cut -c1-7)
+          short=$(printf '%s' "$REF" | cut -c1-7)
           mkdir -p /tmp/pkg
-          # 1) 先找上游 release 里的预编译资产
+          # 先找上游 release 里带该 commit 短 sha 的预编译包
           url=$(curl -fsSL "https://api.github.com/repos/$UPSTREAM_REPO/releases?per_page=20" \
                 | jq -r --arg s "$short" \
                   '.[] | .assets[]? | select(.name|test("allplay-tesla.*\\.tar\\.gz$"))
@@ -78,12 +81,13 @@ jobs:
             echo "取上游预编译包：$url" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # 2) 没有资产：只有仓库开启了 CI 构建才往下走，否则明确失败（不发布半成品）
-          if [ "${{ vars.ENABLE_CI_BUILD }}" != "true" ]; then
-            echo "上游 $short 没有预编译资产，且未开启 CI 构建（vars.ENABLE_CI_BUILD）" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 1
+          if [ "${{ vars.ENABLE_CI_BUILD }}" = "true" ]; then
+            echo "mode=build" >> "$GITHUB_OUTPUT"
+            echo "上游无预编译包，按 ENABLE_CI_BUILD 从源码构建" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=pending" >> "$GITHUB_OUTPUT"
+            echo "上游 $short 没有预编译包；记为待处理，不发布半成品" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "mode=build" >> "$GITHUB_OUTPUT"
 
   build:
     needs: [detect, fetch]
@@ -91,11 +95,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: ${{ env.UPSTREAM_REPO }}
           ref: ${{ needs.detect.outputs.ref }}
           path: upstream
-      - name: 构建（Qt 4.8.7 + ffmpeg，需要缓存后才快）
+      - name: 构建上游源码
         run: bash .github/scripts/build-in-ci.sh upstream /tmp/pkg/allplay.tar.gz
       - uses: actions/upload-artifact@v4
         with:
@@ -104,6 +109,7 @@ jobs:
 
   stage:
     needs: [detect, fetch]
+    if: needs.fetch.outputs.mode != 'pending'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -122,7 +128,31 @@ jobs:
           set -eu
           git config user.name  "allplay-sync"
           git config user.email "allplay-sync@users.noreply.github.com"
+          rm -f upstream-pending.txt
           git add -A "${{ env.APP_DIR }}"
-          git diff --cached --quiet && echo "无变化" && exit 0
-          git -c core.autocrlf=false commit -m "allplay: 跟进上游 $(echo '${{ needs.detect.outputs.ref }}' | cut -c1-7)"
+          git add -A upstream-pending.txt
+          if git diff --cached --quiet; then echo "无变化，跳过"; exit 0; fi
+          git -c core.autocrlf=false commit -m "allplay: 跟进上游 $(printf '%s' '${{ needs.detect.outputs.ref }}' | cut -c1-7)"
+          git push
+
+  note:
+    needs: [detect, fetch]
+    if: needs.fetch.outputs.mode == 'pending'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 记录待处理的上游更新
+        run: |
+          set -eu
+          short=$(printf '%s' "${{ needs.detect.outputs.ref }}" | cut -c1-7)
+          {
+            printf '上游 commit: %s\n' "$short"
+            printf '原因: 上游没有预编译资产，CI 构建未开启（仓库变量 ENABLE_CI_BUILD）\n'
+            printf '处理: 本地构建后手动提交 payload，或开启 ENABLE_CI_BUILD 重跑本工作流\n'
+          } > upstream-pending.txt
+          git config user.name  "allplay-sync"
+          git config user.email "allplay-sync@users.noreply.github.com"
+          git add upstream-pending.txt
+          if git diff --cached --quiet; then echo "标记未变化，跳过"; exit 0; fi
+          git -c core.autocrlf=false commit -m "allplay: 记录待处理上游更新 $short"
           git push
