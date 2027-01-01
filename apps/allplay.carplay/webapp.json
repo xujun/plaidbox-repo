@@ -1,15 +1,17 @@
 {
   "allplay.carplay": {
     "title": "AllPlay",
-    "url": "http://127.0.0.1:49510/",
+    "url": "http://127.0.0.1:49508/",
     "platforms": [
       "infoz",
       "ice"
     ],
     "useBrowserDeepLink": false,
     "allowedUrls": [
-      "^http[s]*://localhost:49510/.*",
-      "^http[s]*://127\\.0\\.0\\.1:49510/.*"
+      "^http[s]*://localhost:49508/.*",
+      "^http[s]*://127\\.0\\.0\\.1:49508/.*",
+      "^http[s]*://localhost:29941/.*",
+      "^http[s]*://127\\.0\\.0\\.1:29941/.*"
     ],
     "showLoading": false,
     "iconImage": "./icon.png",

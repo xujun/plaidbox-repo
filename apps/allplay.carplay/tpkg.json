@@ -10,7 +10,7 @@
   "summary": "车机原生 CarPlay 接收端（AllPlay）的 PlaidBox 封装：有线/无线、无需外接盒子，包内自带完整运行载荷",
   "category": "media",
   "author": "community",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "min_store_version": "2.9.0",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
@@ -47,5 +47,5 @@
       "landscape"
     ]
   },
-  "changelog": "1.0.0: PlaidBox 封装版 AllPlay（源码提交 37a2c25，x86_64/INFOZ）。载荷随包安装到持久目录，伴生服务在每次开机后把载荷铺回 /tmp/allplay-tesla 并调用 restart_media.sh 拉起 CarPlay；配对状态 phone-state 镜像到持久目录，重启不丢。控制面板支持启动/重启/停止与日志查看。"
+  "changelog": "1.0.1: 修两个致命问题——1) 前端入口端口写成了 49510，而 PlaidBox 的静态目录服务固定监听 127.0.0.1:49508，导致点开图标直接 ERR_CONNECTION_REFUSED；已改回 49508 并把 29941 一并加入 allowedUrls。2) http/index.html 漏引 ./appstore-bridge.js，控制面板拿不到 window.TeslaAppStoreBridge，所有按钮都会返回 NO_BRIDGE；已补上脚本引用。1.0.0: PlaidBox 封装版 AllPlay（源码提交 37a2c25，x86_64/INFOZ）。载荷随包安装到持久目录，伴生服务在每次开机后把载荷铺回 /tmp/allplay-tesla 并调用 restart_media.sh 拉起 CarPlay；配对状态 phone-state 镜像到持久目录，重启不丢。控制面板支持启动/重启/停止与日志查看。"
 }
