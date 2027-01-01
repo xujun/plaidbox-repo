@@ -11,6 +11,11 @@ HELPER=""
 for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
     [ -f "$d/backend/helper.sh" ] && { HELPER="$d/backend/helper.sh"; break; }
 done
+# 兜底：本脚本在 <包根>/service/run
+if [ -z "$HELPER" ]; then
+    c="$(cd "$(dirname "$0")/../backend" 2>/dev/null && pwd)"
+    [ -n "${c:-}" ] && [ -f "$c/helper.sh" ] && HELPER="$c/helper.sh"
+fi
 
 cleanup() {
     if [ "$(cat "$SVC_DIR/service.pid" 2>/dev/null || true)" = "$$" ]; then

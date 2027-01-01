@@ -25,7 +25,14 @@ PKG_DIR=""
 for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
     [ -d "$d" ] && { PKG_DIR="$d"; break; }
 done
+# 兜底：helper.sh 一定在 <包根>/backend/ 下，不依赖商店的目录命名
+[ -n "$PKG_DIR" ] || PKG_DIR="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)"
+
 PAYLOAD="${PKG_DIR}/payload/allplay-tesla"
+# 有的上游 tar 把内容直接平铺在 payload/ 下，两种布局都认
+if [ ! -f "${PAYLOAD}/restart_media.sh" ] && [ -f "${PKG_DIR}/payload/restart_media.sh" ]; then
+    PAYLOAD="${PKG_DIR}/payload"
+fi
 
 mkdir -p "$STATE" "$INCOMING" 2>/dev/null || true
 exec 2>>"$LOG"
