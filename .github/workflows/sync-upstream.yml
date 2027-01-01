@@ -1,0 +1,128 @@
+name: sync-upstream
+
+# 上游（作者）发新版后，自动把包换进 apps/allplay.carplay/payload/、自增版本号并提交，
+# 由既有 publish-repo 工作流打包签名 → Pages 更新 → 车上商店点“更新”即可。
+# 需要仓库 Secret：REPO_SIGNING_KEY（打包签名用，已有）。
+
+on:
+  schedule:
+    - cron: "0 3 * * *"          # 每天 11:00（北京时间）看一次上游
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "上游 commit / tag（留空=自动取 main 最新）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: XiaoMiku01/allplay-tesla
+  APP_DIR: apps/allplay.carplay
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.pick.outputs.ref }}
+      changed: ${{ steps.pick.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        run: |
+          set -eu
+          want="${{ inputs.upstream_ref }}"
+          if [ -z "$want" ]; then
+            want=$(curl -fsSL "https://api.github.com/repos/$UPSTREAM_REPO/commits/main" | jq -r .sha)
+          fi
+          have=$(tr -d '[:space:]' < "$APP_DIR/payload/VERSION" 2>/dev/null || true)
+          short=$(printf '%s' "$want" | cut -c1-7)
+          echo "ref=$want" >> "$GITHUB_OUTPUT"
+          # payload/VERSION 存的是上游短 sha，所以比对短 sha
+          if [ "$short" = "$have" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "changed: $have -> $short" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  fetch:
+    needs: detect
+    if: needs.detect.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.get.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: get
+        env:
+          REF: ${{ needs.detect.outputs.ref }}
+        run: |
+          set -eu
+          short=$(echo "$REF" | cut -c1-7)
+          mkdir -p /tmp/pkg
+          # 1) 先找上游 release 里的预编译资产
+          url=$(curl -fsSL "https://api.github.com/repos/$UPSTREAM_REPO/releases?per_page=20" \
+                | jq -r --arg s "$short" \
+                  '.[] | .assets[]? | select(.name|test("allplay-tesla.*\\.tar\\.gz$"))
+                     | select((.browser_download_url|ascii_downcase) | contains($s))
+                     | .browser_download_url' | head -n1)
+          if [ -n "${url:-}" ] && [ "$url" != "null" ]; then
+            curl -fsSL -o /tmp/pkg/allplay.tar.gz "$url"
+            echo "mode=asset" >> "$GITHUB_OUTPUT"
+            echo "取上游预编译包：$url" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # 2) 没有资产：只有仓库开启了 CI 构建才往下走，否则明确失败（不发布半成品）
+          if [ "${{ vars.ENABLE_CI_BUILD }}" != "true" ]; then
+            echo "上游 $short 没有预编译资产，且未开启 CI 构建（vars.ENABLE_CI_BUILD）" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "mode=build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [detect, fetch]
+    if: needs.fetch.outputs.mode == 'build'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ needs.detect.outputs.ref }}
+          path: upstream
+      - name: 构建（Qt 4.8.7 + ffmpeg，需要缓存后才快）
+        run: bash .github/scripts/build-in-ci.sh upstream /tmp/pkg/allplay.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: allplay-tar
+          path: /tmp/pkg/allplay.tar.gz
+
+  stage:
+    needs: [detect, fetch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: needs.fetch.outputs.mode == 'build'
+        with:
+          name: allplay-tar
+          path: /tmp/pkg
+      - name: 准备新载荷
+        run: |
+          set -eu
+          rm -rf /tmp/x && mkdir -p /tmp/x && tar xzf /tmp/pkg/allplay.tar.gz -C /tmp/x
+          bash .github/scripts/stage-upstream.sh /tmp/x "${{ needs.detect.outputs.ref }}"
+      - name: 提交
+        run: |
+          set -eu
+          git config user.name  "allplay-sync"
+          git config user.email "allplay-sync@users.noreply.github.com"
+          git add -A "${{ env.APP_DIR }}"
+          git diff --cached --quiet && echo "无变化" && exit 0
+          git -c core.autocrlf=false commit -m "allplay: 跟进上游 $(echo '${{ needs.detect.outputs.ref }}' | cut -c1-7)"
+          git push

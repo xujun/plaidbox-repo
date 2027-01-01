@@ -1,19 +1,15 @@
 {
   "schema": "tesla-tpkg/v2",
   "app_id": "allplay.carplay",
-  "type": "webapp",
-  "surfaces": [
-    "dock"
-  ],
-  "name": "AllPlay 车机 CarPlay",
+  "type": "service",
+  "name": "AllPlay CarPlay",
   "launcher_title_ascii": "AllPlay CarPlay",
-  "summary": "车机原生 CarPlay 接收端（AllPlay）的 PlaidBox 封装：有线/无线、无需外接盒子，包内自带完整运行载荷",
+  "summary": "车机原生 CarPlay（AllPlay）安装器：只做安装与守护，无网页、无面板、无本地 HTTP 服务；界面由 AllPlay 原生视图提供",
   "category": "media",
-  "author": "community",
-  "version": "1.0.5",
-  "min_store_version": "2.9.0",
+  "version": "2.0.0",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
+  "min_store_version": "2.9.0",
   "permission_level": "L4",
   "permissions": [
     "net.internet",
@@ -27,25 +23,7 @@
   ],
   "allow_in_drive": true,
   "runtime": {
-    "allow_in_drive": true,
-    "network_mode": "internet",
-    "allowed_domains": [],
-    "cgroup_memory_mb": 1024
+    "allow_in_drive": true
   },
-  "compatibility": {
-    "platforms": [
-      "infoz"
-    ],
-    "fw_min": "2026.20",
-    "fw_max": "",
-    "min_chromium": 110,
-    "vehicles": [
-      "3",
-      "y"
-    ],
-    "orientations": [
-      "landscape"
-    ]
-  },
-  "changelog": "1.0.5: 服务已全绿（restart_media exit=0、插件注入成功）但底栏磁贴灰色点不开，诊断再扩一档：新增 QtCar 进程、/usr/tesla/UI/apps/AllPlayView 内容、rootd-inject.log、/var/log/qtcar/current（含插件 AllPlay 相关行），用来判断是插件没被 QtCar 加载还是磁贴被限制。1.0.4: 修 rootd `mount --bind /usr/tesla/UI/apps` 的 ENOENT——helper 先清残留挂载、重建目标，自己挂 overlay（bind/-t none/-rbind 三连），挂不上就退回复制 AllPlayView，进程写 appbox.log。1.0.3: 启动顺序对齐官方部署脚本，新增“诊断日志”。1.0.2: 修「伴生服务返回内容异常」。1.0.1: 端口改回 49508、补 appstore-bridge.js。1.0.0: PlaidBox 封装版 AllPlay。"
+  "changelog": "2.0.0：去掉 webapp 面板与本地网页服务，商店侧只做安装与守护；运行目录通过 bind 持久化；支持把上游新包丢进 incoming 自动升级"
 }

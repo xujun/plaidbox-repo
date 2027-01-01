@@ -1,11 +1,18 @@
 #!/bin/bash
-# 停止/卸载前的优雅清理钩子：把配对状态镜像回持久目录，然后交给 helper 收尾。
+# 停止/卸载钩子。stop = 只停服务；uninstall = 连挂载、runit 注册一起拆干净。
 set -uo pipefail
 APP_ID="allplay.carplay"
+
+HELPER=""
 for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
-    if [ -f "$d/backend/helper.sh" ]; then
-        /bin/bash "$d/backend/helper.sh" on-stop >/dev/null 2>&1 || true
-        break
-    fi
+    [ -f "$d/backend/helper.sh" ] && { HELPER="$d/backend/helper.sh"; break; }
 done
+
+[ -n "$HELPER" ] || exit 0
+
+# PlaidBox 会在卸载时把 CMD 语义传进来；默认按“停止”处理，避免误删。
+case "${1:-stop}" in
+    uninstall) /bin/bash "$HELPER" uninstall ;;
+    *)         /bin/bash "$HELPER" stop ;;
+esac
 exit 0

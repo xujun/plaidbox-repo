@@ -1,33 +1,39 @@
 #!/bin/bash
-# PlaidBox companion supervisor for the in-car AllPlay (CarPlay) stack.
+# PlaidBox 伴生服务：开机装一次，之后每 5 秒写一次心跳、每 30 秒做一次 reconcile。不提供任何界面。
 set -uo pipefail
 exec 6>&- 7>&- 8>&- 9>&- 2>/dev/null || true
 
 APP_ID="allplay.carplay"
 SVC_DIR="/run/appstore/services/${APP_ID}"
-LOG="/var/log/appstore-svc-${APP_ID}.log"
-mkdir -p "$SVC_DIR"
+mkdir -p "$SVC_DIR" 2>/dev/null || true
+
 HELPER=""
 for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
-    if [ -f "$d/backend/helper.sh" ]; then HELPER="$d/backend/helper.sh"; break; fi
+    [ -f "$d/backend/helper.sh" ] && { HELPER="$d/backend/helper.sh"; break; }
 done
 
 cleanup() {
-    if [ -f "$SVC_DIR/service.pid" ] && [ "$(cat "$SVC_DIR/service.pid" 2>/dev/null || true)" = "$$" ]; then
-        if [ -n "$HELPER" ]; then /bin/bash "$HELPER" on-stop >/dev/null 2>&1 || true; fi
+    if [ "$(cat "$SVC_DIR/service.pid" 2>/dev/null || true)" = "$$" ]; then
+        [ -n "$HELPER" ] && /bin/bash "$HELPER" on-stop >/dev/null 2>&1 || true
     fi
     exit 0
 }
 trap cleanup TERM INT HUP
 
 echo "$$" > "$SVC_DIR/service.pid"
-# 首次进入先做一次完整部署（把载荷铺到 /tmp 并拉起 CarPlay），之后按 reconcile 守护。
-if [ -n "$HELPER" ]; then /bin/bash "$HELPER" boot >/dev/null 2>&1 || true; fi
-while true; do
-    if [ -n "$HELPER" ]; then
-        /bin/bash "$HELPER" reconcile >/dev/null 2>&1 || true
+
+# 首次进入：铺载荷 + bind 持久目录 + 拉起上游 restart_media.sh
+[ -n "$HELPER" ] && /bin/bash "$HELPER" boot >/dev/null 2>&1
+
+i=0
+while :; do
+    # 心跳按商店模板的 5 秒节奏，避免被看门狗判定失联
+    printf '{"app_id":"%s","pid":%d,"ts":%d}\n' "$APP_ID" "$$" "$(date +%s)" \
+        > "$SVC_DIR/heartbeat.json.tmp.$$" 2>/dev/null \
+        && mv -f "$SVC_DIR/heartbeat.json.tmp.$$" "$SVC_DIR/heartbeat.json" 2>/dev/null
+    if [ $((i % 6)) -eq 0 ] && [ -n "$HELPER" ]; then
+        /bin/bash "$HELPER" reconcile >/dev/null 2>&1
     fi
-    printf '{"app_id":"%s","pid":%d,"uid":%d,"ts":%d}\n' "$APP_ID" "$$" "$(id -u)" "$(date +%s)" > "$SVC_DIR/heartbeat.json.tmp.$$" \
-        && mv -f "$SVC_DIR/heartbeat.json.tmp.$$" "$SVC_DIR/heartbeat.json"
+    i=$((i + 1))
     sleep 5
 done
