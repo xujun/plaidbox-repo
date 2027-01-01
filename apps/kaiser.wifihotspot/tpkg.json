@@ -1,0 +1,53 @@
+{
+  "schema": "tesla-tpkg/v2",
+  "app_id": "kaiser.wifihotspot",
+  "name": "车机 WiFi 热点",
+  "launcher_title_ascii": "WiFi Hotspot",
+  "summary": "自建车机 WPA2 热点：触摸开关，自定义 SSID 与密码",
+  "category": "tools",
+  "type": "webapp",
+  "surfaces": [
+    "dock"
+  ],
+  "version": "1.0.5",
+  "glyph": "车机",
+  "color": "linear-gradient(135deg,#2563eb,#06b6d4)",
+  "permission_level": "L4",
+  "permissions": [
+    "net.internet",
+    "vehicle.bridge_9010",
+    "vehicle.dv_read",
+    "fs.usb_media",
+    "fs.persistent_rw",
+    "host.root_exec",
+    "host.companion_service"
+  ],
+  "runtime": {
+    "allow_in_drive": false,
+    "network_mode": "internet",
+    "allowed_domains": [],
+    "cgroup_memory_mb": 512
+  },
+  "compatibility": {
+    "platforms": [
+      "infoz"
+    ],
+    "fw_min": "2024.14",
+    "fw_max": "",
+    "min_chromium": 110,
+    "vehicles": [
+      "3",
+      "y",
+      "s",
+      "x",
+      "ct"
+    ],
+    "orientations": [
+      "landscape",
+      "portrait"
+    ]
+  },
+  "changelog": "v1.0.5(本地修正): 修复 DHCP 收不到请求的两个成因——1) AP 接口重建后旧 udhcpd 套接字失效但进程仍存活，现按 UDP:67 套接字是否绑定判定并自动重启；2) 显式在 INPUT 链放行 AP 入向 udp/67、udp/68 与 icmp，卸载/关闭热点时按原样回收；另将 192.168.49.1/24 下发失败从静默忽略改为重试并报 IP_CONFIG_FAILED",
+  "author": "community",
+  "min_store_version": "2.9.0"
+}

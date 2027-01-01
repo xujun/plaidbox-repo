@@ -1,6 +1,6 @@
-# PlaidBox 私有源 · GitHub Pages 版
+﻿# PlaidBox 私有源 · GitHub Pages 版
 
-把 AllPlay（`allplay.carplay`）做成一个可订阅的 `TeslaRepoIndex v2` 软件源，全程静态托管在 GitHub Pages，
+把 AllPlay（`allplay.carplay`）和车机 WiFi 热点（`kaiser.wifihotspot`）做成一个可订阅的 `TeslaRepoIndex v2` 软件源，全程静态托管在 GitHub Pages，
 不需要任何服务器、数据库或后端接口。每次 `git push` 后由 GitHub Actions 自动打包、用你的私钥离线签名、
 构建 `index.json` 并上线。
 
@@ -12,7 +12,9 @@
 .
 ├── .github/workflows/publish-repo.yml   # 自动打包 + 签名 + 建源 + 部署 Pages
 ├── apps/
-│   └── allplay.carplay/                 # 应用源码（tpkg.json / webapp.json / http / backend / service / payload）
+│   ├── allplay.carplay/                 # 应用源码（tpkg.json / webapp.json / http / backend / service / payload）
+│   └── kaiser.wifihotspot/              # 车机 WiFi 热点（1.0.5 本地修正版，含 DHCP 修复）
+├── prebuilt/                            # 无 Secret 时直接部署的已签名产物（index.json + sig + icons + pkgs）
 ├── .gitignore                           # 私钥、pkgs、public-repo 不入库
 └── README.md
 ```

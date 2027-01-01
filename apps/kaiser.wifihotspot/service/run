@@ -1,0 +1,31 @@
+#!/bin/bash
+# PlaidBox companion supervisor for the in-car WiFi hotspot.
+set -uo pipefail
+exec 6>&- 7>&- 8>&- 9>&- 2>/dev/null || true
+
+APP_ID="kaiser.wifihotspot"
+SVC_DIR="/run/appstore/services/${APP_ID}"
+LOG="/var/log/appstore-svc-${APP_ID}.log"
+mkdir -p "$SVC_DIR"
+HELPER=""
+for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
+    if [ -f "$d/backend/helper.sh" ]; then HELPER="$d/backend/helper.sh"; break; fi
+done
+
+cleanup() {
+    if [ -f "$SVC_DIR/service.pid" ] && [ "$(cat "$SVC_DIR/service.pid" 2>/dev/null || true)" = "$$" ]; then
+        if [ -n "$HELPER" ]; then /bin/bash "$HELPER" on-stop >/dev/null 2>&1 || true; fi
+    fi
+    exit 0
+}
+trap cleanup TERM INT HUP
+
+echo "$$" > "$SVC_DIR/service.pid"
+while true; do
+    if [ -n "$HELPER" ]; then
+        /bin/bash "$HELPER" reconcile >/dev/null 2>&1 || true
+    fi
+    printf '{"app_id":"%s","pid":%d,"uid":%d,"ts":%d}\n' "$APP_ID" "$$" "$(id -u)" "$(date +%s)" > "$SVC_DIR/heartbeat.json.tmp.$$" \
+        && mv -f "$SVC_DIR/heartbeat.json.tmp.$$" "$SVC_DIR/heartbeat.json"
+    sleep 3
+done

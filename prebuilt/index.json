@@ -5,7 +5,7 @@
     "name": "AJ 车机应用源",
     "maintainer": "xujun",
     "homepage": "https://xujun.github.io/plaidbox-repo",
-    "updated_at": "2027-01-01T10:58:39Z",
+    "updated_at": "2027-01-01T11:28:31Z",
     "pubkey_ecdsa_p256_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmIrLEtuj4U5BlAIRusmwDXk/nSst\nB21+s8gzepAzPEo0TKsmdYxwpKgPcMNKgH4jVU7J68xc4oHdI7gCQLR8oA==\n-----END PUBLIC KEY-----\n",
     "pubkey_sha256": "8c52fced74ca54773c9433cbc4bdd1dc7307a5d6df84cf754b00770b8f38a0ad"
   },
@@ -26,8 +26,8 @@
       "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
       "icon_url": "https://xujun.github.io/plaidbox-repo/icons/allplay.carplay.png",
       "package_url": "https://xujun.github.io/plaidbox-repo/pkgs/allplay.carplay-1.0.0.tpkg.tar.gz",
-      "sha256": "8c58d3ab1b6a2cc56db12b0ef54d12215ce86fc3cecccb18b3a557414f2e65ef",
-      "size_bytes": 2167662,
+      "sha256": "8cc2cda75611f9cf661de52ff97289eea79748f934352a55b33448c774ff05d3",
+      "size_bytes": 2167629,
       "min_os_arch": "x86_64",
       "max_glibc": "2.34",
       "min_store_version": "2.9.0",
@@ -64,6 +64,64 @@
         ]
       },
       "changelog": "1.0.0: PlaidBox 封装版 AllPlay（源码提交 37a2c25，x86_64/INFOZ）。载荷随包安装到持久目录，伴生服务在每次开机后把载荷铺回 /tmp/allplay-tesla 并调用 restart_media.sh 拉起 CarPlay；配对状态 phone-state 镜像到持久目录，重启不丢。控制面板支持启动/重启/停止与日志查看。"
+    },
+    {
+      "app_id": "kaiser.wifihotspot",
+      "name": "车机 WiFi 热点",
+      "launcher_title_ascii": "WiFi Hotspot",
+      "summary": "自建车机 WPA2 热点：触摸开关，自定义 SSID 与密码",
+      "category": "tools",
+      "type": "webapp",
+      "surfaces": [
+        "dock"
+      ],
+      "switch_meta": {},
+      "version": "1.0.5",
+      "glyph": "车机",
+      "color": "linear-gradient(135deg,#2563eb,#06b6d4)",
+      "icon_url": "https://xujun.github.io/plaidbox-repo/icons/kaiser.wifihotspot.png",
+      "package_url": "https://xujun.github.io/plaidbox-repo/pkgs/kaiser.wifihotspot-1.0.5.tpkg.tar.gz",
+      "sha256": "3528dda254844b7c366b47427ef9762e9b2c415f0733bf84706ec6bda650fc33",
+      "size_bytes": 1105816,
+      "min_os_arch": "x86_64",
+      "max_glibc": "2.34",
+      "min_store_version": "2.9.0",
+      "permission_level": "L4",
+      "permissions": [
+        "net.internet",
+        "vehicle.bridge_9010",
+        "vehicle.dv_read",
+        "fs.usb_media",
+        "fs.persistent_rw",
+        "host.root_exec",
+        "host.companion_service"
+      ],
+      "runtime": {
+        "allow_in_drive": false,
+        "network_mode": "internet",
+        "allowed_domains": [],
+        "cgroup_memory_mb": 512
+      },
+      "compatibility": {
+        "platforms": [
+          "infoz"
+        ],
+        "fw_min": "2024.14",
+        "fw_max": "",
+        "min_chromium": 110,
+        "vehicles": [
+          "3",
+          "y",
+          "s",
+          "x",
+          "ct"
+        ],
+        "orientations": [
+          "landscape",
+          "portrait"
+        ]
+      },
+      "changelog": "v1.0.5(本地修正): 修复 DHCP 收不到请求的两个成因——1) AP 接口重建后旧 udhcpd 套接字失效但进程仍存活，现按 UDP:67 套接字是否绑定判定并自动重启；2) 显式在 INPUT 链放行 AP 入向 udp/67、udp/68 与 icmp，卸载/关闭热点时按原样回收；另将 192.168.49.1/24 下发失败从静默忽略改为重试并报 IP_CONFIG_FAILED"
     }
   ]
 }
