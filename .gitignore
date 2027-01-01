@@ -1,0 +1,14 @@
+# 私钥与签名产物一律不入库
+keys/
+*.key
+*.pub
+pkgs/
+public-repo/
+_tools/
+__pycache__/
+*.pyc
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+*~

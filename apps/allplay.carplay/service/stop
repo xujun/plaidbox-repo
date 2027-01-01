@@ -1,0 +1,11 @@
+#!/bin/bash
+# 停止/卸载前的优雅清理钩子：把配对状态镜像回持久目录，然后交给 helper 收尾。
+set -uo pipefail
+APP_ID="allplay.carplay"
+for d in "/opt/games/usr/appstore/webapps/${APP_ID}" "/opt/games/usr/appstore/services/${APP_ID}"; do
+    if [ -f "$d/backend/helper.sh" ]; then
+        /bin/bash "$d/backend/helper.sh" on-stop >/dev/null 2>&1 || true
+        break
+    fi
+done
+exit 0

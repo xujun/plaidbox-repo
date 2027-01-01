@@ -1,0 +1,90 @@
+name: Build & Publish PlaidBox Signed Repo
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 拉取官方 PlaidBox SDK
+        run: curl -fsSL https://raw.githubusercontent.com/jiahao2333/PlaidBox/main/sdk/tesla_app_sdk.py -o "$RUNNER_TEMP/sdk.py"
+
+      - name: 打包 + 离线签名 + 构建 TeslaRepoIndex v2
+        env:
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REPO_SIGNING_KEY:-}" ]; then
+            echo "::error::缺少 Secret REPO_SIGNING_KEY，请在 Settings → Secrets and variables → Actions 中添加"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$REPO_SIGNING_KEY" > "$RUNNER_TEMP/repo.key"
+          chmod 600 "$RUNNER_TEMP/repo.key"
+
+          mkdir -p "$RUNNER_TEMP/pkgs" public-repo
+          shopt -s nullglob
+          found=0
+          for app_dir in apps/*/; do
+            [ -f "$app_dir/tpkg.json" ] || continue
+            found=1
+            echo "==> 打包 $app_dir"
+            python3 "$RUNNER_TEMP/sdk.py" pack "$app_dir" \
+              -o "$RUNNER_TEMP/pkgs" \
+              --sign-key "$RUNNER_TEMP/repo.key"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::apps/ 下没有找到含 tpkg.json 的应用目录"
+            exit 1
+          fi
+
+          OWNER=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr 'A-Z' 'a-z')
+          REPO=$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr 'A-Z' 'a-z')
+          BASE_URL="https://${OWNER}.github.io/${REPO}"
+          echo "==> 源地址前缀：${BASE_URL}"
+
+          python3 "$RUNNER_TEMP/sdk.py" repo-build "$RUNNER_TEMP/pkgs" \
+            -o public-repo \
+            --repo-id "${OWNER}-plaidbox" \
+            --repo-name "AJ 车机应用源" \
+            --maintainer "${GITHUB_REPOSITORY_OWNER}" \
+            --base-url "${BASE_URL}" \
+            --sign-key "$RUNNER_TEMP/repo.key"
+
+          rm -f "$RUNNER_TEMP/repo.key"
+          echo
+          echo "==> 构建产物："
+          find public-repo -type f | sort
+          echo
+          echo "==> 车机订阅地址： ${BASE_URL}/index.json"
+
+      - name: 上传 Pages 产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-repo
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-22.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

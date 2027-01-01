@@ -1,0 +1,6 @@
+# 车机是 Linux，脚本必须是 LF；本仓库里的文件全部来自 Linux 构建产物，
+# 因此关闭一切换行转换，保证字节原样入库（避免 Windows 上 CRLF 把 shell 脚本弄坏）
+* -text
+*.png binary
+*.so binary
+*.tar.gz binary
