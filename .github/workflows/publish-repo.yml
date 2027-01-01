@@ -21,18 +21,26 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v4
 
-      - name: 拉取官方 PlaidBox SDK
-        run: curl -fsSL https://raw.githubusercontent.com/jiahao2333/PlaidBox/main/sdk/tesla_app_sdk.py -o "$RUNNER_TEMP/sdk.py"
+      - name: 启用 GitHub Pages（站点不存在时自动创建）
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
-      - name: 打包 + 离线签名 + 构建 TeslaRepoIndex v2
+      - name: 有签名私钥时打包并重新签名
+        id: sign
         env:
           REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${REPO_SIGNING_KEY:-}" ]; then
-            echo "::error::缺少 Secret REPO_SIGNING_KEY，请在 Settings → Secrets and variables → Actions 中添加"
-            exit 1
+            echo "::notice::未配置 REPO_SIGNING_KEY，本轮直接部署仓库内已签名的 prebuilt/ 产物"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+          curl -fsSL https://raw.githubusercontent.com/jiahao2333/PlaidBox/main/sdk/tesla_app_sdk.py -o "$RUNNER_TEMP/sdk.py"
+
           umask 077
           # Windows 上复制的密钥可能带 CRLF，先去掉 \r，否则 openssl 可能读不出 PEM
           printf '%s\n' "$REPO_SIGNING_KEY" | tr -d '\r' > "$RUNNER_TEMP/repo.key"
@@ -41,6 +49,11 @@ jobs:
             echo "::error::Secret REPO_SIGNING_KEY 内容不像 PEM 私钥，请检查是否复制完整（含首尾横线行）"
             exit 1
           }
+
+          OWNER=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr 'A-Z' 'a-z')
+          REPO=$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr 'A-Z' 'a-z')
+          BASE_URL="https://${OWNER}.github.io/${REPO}"
+          echo "==> 源地址前缀：${BASE_URL}"
 
           mkdir -p "$RUNNER_TEMP/pkgs" public-repo
           shopt -s nullglob
@@ -58,11 +71,6 @@ jobs:
             exit 1
           fi
 
-          OWNER=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr 'A-Z' 'a-z')
-          REPO=$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr 'A-Z' 'a-z')
-          BASE_URL="https://${OWNER}.github.io/${REPO}"
-          echo "==> 源地址前缀：${BASE_URL}"
-
           python3 "$RUNNER_TEMP/sdk.py" repo-build "$RUNNER_TEMP/pkgs" \
             -o public-repo \
             --repo-id "${OWNER}-plaidbox" \
@@ -70,13 +78,23 @@ jobs:
             --maintainer "${GITHUB_REPOSITORY_OWNER}" \
             --base-url "${BASE_URL}" \
             --sign-key "$RUNNER_TEMP/repo.key"
-
           rm -f "$RUNNER_TEMP/repo.key"
-          echo
-          echo "==> 构建产物："
+
+      - name: 无签名私钥时使用仓库内已签名产物
+        if: steps.sign.outputs.signed == 'false'
+        run: |
+          set -euo pipefail
+          rm -rf public-repo
+          cp -a prebuilt public-repo
+          echo "==> 已使用 prebuilt/（签名指纹见 index.json）"
+
+      - name: 打印产物清单与订阅地址
+        run: |
+          set -euo pipefail
           find public-repo -type f | sort
-          echo
-          echo "==> 车机订阅地址： ${BASE_URL}/index.json"
+          OWNER=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr 'A-Z' 'a-z')
+          REPO=$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr 'A-Z' 'a-z')
+          echo "==> 车机订阅地址： https://${OWNER}.github.io/${REPO}/index.json"
 
       - name: 上传 Pages 产物
         uses: actions/upload-pages-artifact@v3

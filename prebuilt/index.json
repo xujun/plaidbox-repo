@@ -1,0 +1,69 @@
+{
+  "schema": "tesla-appstore-index/v2",
+  "repo": {
+    "id": "xujun-plaidbox",
+    "name": "AJ 车机应用源",
+    "maintainer": "xujun",
+    "homepage": "https://xujun.github.io/plaidbox-repo",
+    "updated_at": "2027-01-01T10:58:39Z",
+    "pubkey_ecdsa_p256_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmIrLEtuj4U5BlAIRusmwDXk/nSst\nB21+s8gzepAzPEo0TKsmdYxwpKgPcMNKgH4jVU7J68xc4oHdI7gCQLR8oA==\n-----END PUBLIC KEY-----\n",
+    "pubkey_sha256": "8c52fced74ca54773c9433cbc4bdd1dc7307a5d6df84cf754b00770b8f38a0ad"
+  },
+  "packages": [
+    {
+      "app_id": "allplay.carplay",
+      "name": "AllPlay 车机 CarPlay",
+      "launcher_title_ascii": "AllPlay CarPlay",
+      "summary": "车机原生 CarPlay 接收端（AllPlay）的 PlaidBox 封装：有线/无线、无需外接盒子，包内自带完整运行载荷",
+      "category": "media",
+      "type": "webapp",
+      "surfaces": [
+        "dock"
+      ],
+      "switch_meta": {},
+      "version": "1.0.0",
+      "glyph": "CarPlay",
+      "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
+      "icon_url": "https://xujun.github.io/plaidbox-repo/icons/allplay.carplay.png",
+      "package_url": "https://xujun.github.io/plaidbox-repo/pkgs/allplay.carplay-1.0.0.tpkg.tar.gz",
+      "sha256": "8c58d3ab1b6a2cc56db12b0ef54d12215ce86fc3cecccb18b3a557414f2e65ef",
+      "size_bytes": 2167662,
+      "min_os_arch": "x86_64",
+      "max_glibc": "2.34",
+      "min_store_version": "2.9.0",
+      "permission_level": "L4",
+      "permissions": [
+        "net.internet",
+        "vehicle.bridge_9010",
+        "vehicle.dv_read",
+        "fs.usb_media",
+        "fs.persistent_rw",
+        "host.root_exec",
+        "host.companion_service",
+        "drive.allow_in_drive"
+      ],
+      "runtime": {
+        "allow_in_drive": true,
+        "network_mode": "internet",
+        "allowed_domains": [],
+        "cgroup_memory_mb": 1024
+      },
+      "compatibility": {
+        "platforms": [
+          "infoz"
+        ],
+        "fw_min": "2026.20",
+        "fw_max": "",
+        "min_chromium": 110,
+        "vehicles": [
+          "3",
+          "y"
+        ],
+        "orientations": [
+          "landscape"
+        ]
+      },
+      "changelog": "1.0.0: PlaidBox 封装版 AllPlay（源码提交 37a2c25，x86_64/INFOZ）。载荷随包安装到持久目录，伴生服务在每次开机后把载荷铺回 /tmp/allplay-tesla 并调用 restart_media.sh 拉起 CarPlay；配对状态 phone-state 镜像到持久目录，重启不丢。控制面板支持启动/重启/停止与日志查看。"
+    }
+  ]
+}

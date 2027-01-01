@@ -1,9 +1,10 @@
-# 私钥与签名产物一律不入库
+# 私钥不入库
 keys/
 *.key
-*.pub
-pkgs/
-public-repo/
+
+# 构建产物：只忽略根目录下的工作目录，prebuilt/ 里已签名的产物必须入库
+/public-repo/
+/pkgs/
 _tools/
 __pycache__/
 *.pyc
