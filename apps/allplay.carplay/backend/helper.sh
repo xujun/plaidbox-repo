@@ -323,6 +323,16 @@ diag_report() {
         else
             echo "libAllPlayView.so: 有一侧不存在"
         fi
+        echo; echo "== QtCar 进程 =="
+        ps -eo pid=,comm= 2>/dev/null | grep -i qtcar || echo "(无 QtCar)"
+        echo; echo "== /usr/tesla/UI/apps/AllPlayView 内容 =="
+        ls -la "$UI_APP" 2>&1 | head -15
+        echo; echo "== /tmp/allplay-tesla/rootd-inject.log（末尾 25 行）=="
+        tail -n 25 "${STAGE}/rootd-inject.log" 2>/dev/null || echo "(无 rootd-inject.log)"
+        echo; echo "== /var/log/qtcar/current（末尾 60 行，QtCar 与插件的日志）=="
+        tail -n 60 /var/log/qtcar/current 2>/dev/null || echo "(读不到 /var/log/qtcar/current)"
+        echo; echo "== /var/log/qtcar/current 里的 AllPlay 相关行（末尾 30 条）=="
+        grep -i allplay /var/log/qtcar/current 2>/dev/null | tail -n 30 || echo "(无)"
         echo; echo "== /run/appstore/services/allplay.carplay/appbox.log（末尾 30 行）=="
         tail -n 30 "${RUN_DIR}/appbox.log" 2>/dev/null || echo "(无 appbox.log)"
         echo; echo "== /tmp/allplay-tesla/rootd.log（末尾 40 行）=="

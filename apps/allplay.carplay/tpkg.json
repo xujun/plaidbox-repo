@@ -10,7 +10,7 @@
   "summary": "车机原生 CarPlay 接收端（AllPlay）的 PlaidBox 封装：有线/无线、无需外接盒子，包内自带完整运行载荷",
   "category": "media",
   "author": "community",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "min_store_version": "2.9.0",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
@@ -47,5 +47,5 @@
       "landscape"
     ]
   },
-  "changelog": "1.0.4: 修实测到的真因——rootd 自己执行的 `mount --bind /tmp/allplay-tesla/ui-apps /usr/tesla/UI/apps` 在车机上返回 `mount() failed: No such file or directory`，于是 AppBox 插件永远上不了 QtCar、ready 自检必然失败。helper 现在启动前先清残留挂载、重建目标 dentry、自己把 overlay 挂上去（bind → -t none -o bind → --rbind 三连），全挂不上就退回直接复制 AllPlayView 到 /usr/tesla/UI/apps——rootd 只要看到 app.conf 就会跳过挂载继续注入；过程写 appbox.log，诊断里可见。1.0.3: 对齐官方 allplay-deploy.sh 的启动顺序（先 sv restart qtcar，再 restart_media.sh，成功后向 rootd 请求开热点与蓝牙）；上游 15 秒 ready 自检失败单独区分 START_NOT_READY 并保留现场；新增“诊断日志”按钮读 rootd.log/media.log/ready/socket/7000/UI 插件状态。1.0.2: 修「伴生服务返回内容异常」（stdout 只走 fd3 + 前端容错解析 + 启动后台化）。1.0.1: 前端端口改回 49508 并补 appstore-bridge.js 引用。1.0.0: PlaidBox 封装版 AllPlay（源码 37a2c25，x86_64/INFOZ）。"
+  "changelog": "1.0.5: 服务已全绿（restart_media exit=0、插件注入成功）但底栏磁贴灰色点不开，诊断再扩一档：新增 QtCar 进程、/usr/tesla/UI/apps/AllPlayView 内容、rootd-inject.log、/var/log/qtcar/current（含插件 AllPlay 相关行），用来判断是插件没被 QtCar 加载还是磁贴被限制。1.0.4: 修 rootd `mount --bind /usr/tesla/UI/apps` 的 ENOENT——helper 先清残留挂载、重建目标，自己挂 overlay（bind/-t none/-rbind 三连），挂不上就退回复制 AllPlayView，进程写 appbox.log。1.0.3: 启动顺序对齐官方部署脚本，新增“诊断日志”。1.0.2: 修「伴生服务返回内容异常」。1.0.1: 端口改回 49508、补 appstore-bridge.js。1.0.0: PlaidBox 封装版 AllPlay。"
 }
