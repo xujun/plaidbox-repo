@@ -21,10 +21,8 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v4
 
-      - name: 启用 GitHub Pages（站点不存在时自动创建）
+      - name: 读取 Pages 配置（站点已在仓库设置里启用）
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: 有签名私钥时打包并重新签名
         id: sign
