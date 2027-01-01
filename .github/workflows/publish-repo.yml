@@ -34,8 +34,13 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s\n' "$REPO_SIGNING_KEY" > "$RUNNER_TEMP/repo.key"
+          # Windows 上复制的密钥可能带 CRLF，先去掉 \r，否则 openssl 可能读不出 PEM
+          printf '%s\n' "$REPO_SIGNING_KEY" | tr -d '\r' > "$RUNNER_TEMP/repo.key"
           chmod 600 "$RUNNER_TEMP/repo.key"
+          grep -q 'BEGIN EC PRIVATE KEY\|BEGIN PRIVATE KEY' "$RUNNER_TEMP/repo.key" || {
+            echo "::error::Secret REPO_SIGNING_KEY 内容不像 PEM 私钥，请检查是否复制完整（含首尾横线行）"
+            exit 1
+          }
 
           mkdir -p "$RUNNER_TEMP/pkgs" public-repo
           shopt -s nullglob
