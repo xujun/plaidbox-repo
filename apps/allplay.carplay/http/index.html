@@ -110,6 +110,7 @@
         <button class="primary" id="btnStart">启动 CarPlay</button>
         <button id="btnRestart">重启服务</button>
         <button id="btnStop">停止</button>
+        <button id="btnDiag">诊断日志</button>
         <button id="btnRefresh">刷新状态</button>
       </div>
     </div>
@@ -144,7 +145,7 @@
   "use strict";
   const bridge = window.TeslaAppStoreBridge;
   const $ = id => document.getElementById(id);
-  let state = null, busy = false, timer = null, toastTimer = null;
+  let state = null, busy = false, timer = null, toastTimer = null, diagHold = false;
   const ERRORS = {
     NO_BRIDGE: "伴生服务未就绪：请确认 PlaidBox 已恢复且本应用已在应用商店中启用。",
     NO_REPLY: "伴生服务没有响应，请稍后重试。",
@@ -156,7 +157,10 @@
     STAGE_CREATE_FAILED: "无法创建 /tmp/allplay-tesla，权限或空间不足。",
     STAGE_COPY_FAILED: "载荷复制失败，空间可能不足。",
     START_BUSY: "另一项启动操作正在进行，请稍后。",
-    START_FAILED: "restart_media.sh 执行失败，请查看右侧日志。",
+    START_FAILED: "restart_media.sh 执行失败，请点“诊断日志”看 rootd.log。",
+    START_NOT_READY: "服务已拉起，但上游 15 秒自检未通过（UI 插件挂载、ready、7000 端口之一）。点“诊断日志”看 rootd.log。",
+    START_PREFLIGHT_FAILED: "预检未通过（PipeWire 音频通道不可用），上游只启动了诊断进程。",
+    START_RUNIT_UNAVAILABLE: "车机 runit 不可用，无法注册 allplay 服务。",
     START_IN_PROGRESS: "上一次启动仍在进行中，请等十几秒再试。",
     START_NO_PROCESS: "脚本执行完成但未检测到 carplay-allplay 进程，请查看日志尾部报错。",
     HELPER_FAILED: "伴生服务执行失败。",
@@ -167,7 +171,7 @@
     busy = !!on;
     $("overlay").hidden = !on;
     if(txt) $("ovTxt").textContent = txt;
-    ["btnStart","btnRestart","btnStop","btnRefresh"].forEach(id => { $(id).disabled = !!on; });
+    ["btnStart","btnRestart","btnStop","btnDiag","btnRefresh"].forEach(id => { $(id).disabled = !!on; });
   }
   function toast(msg, kind){
     const t = $("toast");
@@ -222,11 +226,15 @@
       return;
     }
     const running = !!st.running;
-    $("dotState").className = "dot " + (running ? "good" : (st.last_error ? "bad" : "warn"));
-    $("statState").textContent = running ? "CarPlay 运行中" : (st.last_error ? "启动失败" : "未运行");
+    const notReady = !running && st.last_error === "START_NOT_READY";
+    $("dotState").className = "dot " + (running ? "good" : (notReady ? "warn" : (st.last_error ? "bad" : "warn")));
+    $("statState").textContent = running ? "CarPlay 运行中" : (notReady ? "服务已起·未就绪" : (st.last_error ? "启动失败" : "未运行"));
     if(running){
       $("heroTitle").textContent = "CarPlay 已就绪";
       $("heroSub").textContent = "在 iPhone 上打开蓝牙与 Wi-Fi，搜索车机名称并连接即可投屏。";
+    }else if(notReady){
+      $("heroTitle").textContent = "服务在跑，界面没起来";
+      $("heroSub").textContent = errText(st.last_error);
     }else if(st.last_error){
       $("heroTitle").textContent = "CarPlay 未运行";
       $("heroSub").textContent = errText(st.last_error);
@@ -244,7 +252,8 @@
     const pa = $("statPair");
     pa.textContent = st.phone_state ? ("已保存 · " + (st.pair_files || 0) + " 项") : "暂无记录";
     pa.className = st.phone_state ? "good" : "";
-    $("logBox").textContent = String(st.log_tail || "").replace(/\\n/g, "\n").trim() || "暂无日志。";
+    $("logBox").textContent = diagHold ? $("logBox").textContent
+      : (String(st.log_tail || "").replace(/\\n/g, "\n").trim() || "暂无日志。");
     $("btnStart").disabled = busy || running;
     $("btnStop").disabled = busy || !running;
   }
@@ -259,6 +268,7 @@
   }
   async function doCmd(cmd, label, overlayTxt){
     if(busy) return;
+    diagHold = false;
     setBusy(true, overlayTxt || ("正在" + label + "…"));
     const res = await callHost(cmd);
     if(res && res.ok !== false) state = res;
@@ -277,10 +287,26 @@
       await loadStatus(false);
     }
   }
+  async function doDiag(){
+    if(busy) return;
+    setBusy(true, "正在读取车机日志…");
+    const res = await callHost("diag");
+    setBusy(false);
+    if(res && res.ok){
+      await loadStatus(false);
+      $("logBox").textContent = String(res.log_tail || "").replace(/\\n/g, "\n").trim() || "暂无内容。";
+      diagHold = true;
+      toast("诊断报告已刷新", "ok");
+    }else{
+      diagHold = false;
+      toast(errText(res && res.error), "err");
+    }
+  }
   $("btnStart").addEventListener("click", () => doCmd("start", "启动", "正在部署载荷并启动 CarPlay…"));
   $("btnRestart").addEventListener("click", () => doCmd("restart", "重启服务", "正在重启 CarPlay 服务…"));
   $("btnStop").addEventListener("click", () => doCmd("stop", "停止", "正在停止 CarPlay…"));
-  $("btnRefresh").addEventListener("click", () => loadStatus(true));
+  $("btnDiag").addEventListener("click", () => doDiag());
+  $("btnRefresh").addEventListener("click", () => { diagHold = false; loadStatus(true); });
   document.addEventListener("visibilitychange", () => {
     if(document.hidden){ clearInterval(timer); timer = null; }
     else if(!timer){ loadStatus(false); timer = setInterval(() => loadStatus(false), 8000); }

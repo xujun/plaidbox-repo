@@ -13,10 +13,15 @@ DATA_DIR="/opt/games/var/Plugin.${APP_ID}"
 RUN_DIR="/run/appstore/services/${APP_ID}"
 
 STAGE="/tmp/allplay-tesla"
+RUNTIME="/run/allplay-tesla"
+READY="${RUNTIME}/ready"
+SVC="${RUNTIME}/sv/allplay"
+SUPERVISE_PID="${SVC}/supervise/pid"
+UI_APP="/usr/tesla/UI/apps/AllPlayView"
 LOG="${RUN_DIR}/allplay-control.log"
 START_LOG="${RUN_DIR}/start.log"
-LAST_START="${RUN_DIR}/last_start"
-LAST_ERR="${RUN_DIR}/last_error"
+DIAG_LOG="${RUN_DIR}/diag.log"
+LAST_START="${RUN_DIR}/last_start"LAST_ERR="${RUN_DIR}/last_error"
 STAGED_VER="${DATA_DIR}/staged.version"
 LOCK_DIR="${RUN_DIR}/.stage.lock"
 
@@ -38,9 +43,26 @@ tail_json() {
 
 payload_version() { tr -d '[:space:]' < "${PKG_DIR}/payload/VERSION" 2>/dev/null; }
 staged_version()  { tr -d '[:space:]' < "$STAGED_VER" 2>/dev/null; }
-core_pids()       { pgrep -f "${STAGE}/bin/carplay-allplay" 2>/dev/null | tr '\n' ' '; }
-all_pids()        { pgrep -f "${STAGE}/bin/" 2>/dev/null | tr '\n' ' '; }
-is_running()      { [ -n "$(core_pids)" ]; }
+# 上游 restart_media.sh 从 /tmp/allplay-tesla/bin 里 `cd` 后 exec ./allplay-rootd，
+# 进程名（comm）是 allplay-rootd / carplay-allplay，命令行里没有绝对路径，
+# 所以只能用 -x 按 comm 匹配，不能按 -f 全路径匹配。
+core_pids()       { pgrep -x carplay-allplay 2>/dev/null | tr '\n' ' '; }
+all_pids() {
+    local n p out=""
+    for n in allplay-rootd allplay-usb carplay-allplay carplay-view; do
+        p="$(pgrep -x "$n" 2>/dev/null | tr '\n' ' ')"
+        [ -z "$p" ] || out="${out}${p}"
+    done
+    printf '%s' "$out"
+}
+# 上游跑完会在 /run/allplay-tesla/ready 里写 `rootd usb rx view` 四个 pid，那是最可靠的判据
+is_running() {
+    [ -s "$READY" ] && return 0
+    pgrep -x carplay-allplay >/dev/null 2>&1 && return 0
+    pgrep -x allplay-rootd   >/dev/null 2>&1 && return 0
+    return 1
+}
+rootd_alive() { pgrep -x allplay-rootd >/dev/null 2>&1; }
 
 take_lock() {
     local i=0
@@ -95,9 +117,18 @@ stage_payload() {
     fi
     chmod 755 "${STAGE}/restart_media.sh" "${STAGE}/inject/ptrace_call" 2>/dev/null || true
     chmod 755 "${STAGE}/bin/"* 2>/dev/null || true
+    chmod 755 "${STAGE}/inject/"*.so 2>/dev/null || true
+    chown -R 0:0 "$STAGE" 2>/dev/null || true
+    if id tesla >/dev/null 2>&1; then
+        mkdir -p "${STAGE}/phone-state"
+        chown -R tesla:tesla "${STAGE}/phone-state" 2>/dev/null || true
+        chmod 700 "${STAGE}/phone-state" 2>/dev/null || true
+    fi
     if [ -d "${DATA_DIR}/phone-state" ]; then
         rm -rf "${STAGE}/phone-state"
         cp -a "${DATA_DIR}/phone-state" "${STAGE}/phone-state" 2>/dev/null || true
+        chown -R tesla:tesla "${STAGE}/phone-state" 2>/dev/null || true
+        chmod 700 "${STAGE}/phone-state" 2>/dev/null || true
     fi
     printf '%s\n' "$pv" > "$STAGED_VER"
     drop_lock
@@ -105,20 +136,67 @@ stage_payload() {
     return 0
 }
 
+# 官方 allplay-deploy.sh 在跑 restart_media.sh 之前会先重启一次 QtCar 清掉旧注入状态。
+# 不重启的话，老 QtCar 进程里可能残留上一次失败的 dlopen/ptrace 痕迹，注入永远不生效。
+qtcar_restart() {
+    command -v sv >/dev/null 2>&1 || { log "sv not found, skip qtcar restart"; return 0; }
+    log "sv restart qtcar (pre-deploy)"
+    sv restart qtcar >>"$LOG" 2>&1 || log "sv restart qtcar returned nonzero"
+    sleep 8
+}
+
+# 官方脚本成功后都会显式请求打开热点与蓝牙；rootd 没收到请求时不会开 SAP，
+# iPhone 就搜不到车机。放在 runit 服务起来之后发。
+request_radios() {
+    rootd_alive || return 0
+    if [ -x "${STAGE}/bin/allplay-rootd" ]; then
+        timeout 8 "${STAGE}/bin/allplay-rootd" --request hotspot on >>"$LOG" 2>&1 \
+            || log "request hotspot on failed"
+        timeout 8 "${STAGE}/bin/allplay-rootd" --request bluetooth on >>"$LOG" 2>&1 \
+            || log "request bluetooth on failed"
+        log "radio request sent"
+    fi
+}
+
 start_allplay() {
     if is_running; then clear_err; return 0; fi
     take_lock || { set_err START_BUSY; return 1; }
     if ! stage_payload ""; then drop_lock; return 1; fi
+    qtcar_restart
+    : >"$START_LOG" 2>/dev/null || true
     log "restart_media.sh begin"
     if ! ( cd "$STAGE" && /bin/sh "${STAGE}/restart_media.sh" ) >>"$START_LOG" 2>&1; then
         drop_lock
-        sed -n '$p' "$START_LOG" 2>/dev/null | grep -q 'already in progress' && { set_err START_IN_PROGRESS; return 1; }
+        if grep -q 'already in progress' "$START_LOG" 2>/dev/null; then
+            set_err START_IN_PROGRESS; return 1
+        fi
+        if grep -q 'Only AllPlay USB diagnostics started' "$START_LOG" 2>/dev/null; then
+            # preflight 没过（PipeWire mediaserver 或 audioctl 不可用），上游只起了诊断用的 allplay-usb
+            set_err START_PREFLIGHT_FAILED; return 1
+        fi
+        if grep -q 'System runit is unavailable' "$START_LOG" 2>/dev/null; then
+            set_err START_RUNIT_UNAVAILABLE; return 1
+        fi
+        if grep -q 'AllPlay startup failed' "$START_LOG" 2>/dev/null; then
+            # runit 服务已经起来，但上游的 15 秒 ready 校验没过（ready/socket/7000 端口/UI 插件比对）。
+            # 进程可能还活着，这里不清场，交给“诊断日志”看 rootd.log 定位。
+            request_radios
+            set_err START_NOT_READY
+            return 1
+        fi
         set_err START_FAILED
         return 1
     fi
     date +%s > "$LAST_START"
     drop_lock
-    if is_running; then clear_err; log "allplay running"; return 0; fi
+    # restart_media.sh 自己会等到 ready/套接字/7000 端口全部就绪才 exit 0，
+    # 所以 rc=0 即视为成功；再给 ready 一点落盘余量。
+    local i=0
+    while [ "$i" -lt 20 ] && ! is_running; do sleep 1; i=$((i + 1)); done
+    if is_running; then
+        request_radios
+        clear_err; log "allplay running"; return 0
+    fi
     set_err START_NO_PROCESS
     return 1
 }
@@ -127,13 +205,60 @@ stop_allplay() {
     log "stop requested"
     sync_state_out
     if command -v sv >/dev/null 2>&1; then
-        sv -w 10 down allplay >>"$LOG" 2>&1 || true
+        sv -w 10 down "$SVC" >>"$LOG" 2>&1 || sv -w 10 down allplay >>"$LOG" 2>&1 || true
     fi
     local p
     for p in $(all_pids); do
         kill "$p" 2>/dev/null || true
     done
     return 0
+}
+
+# 诊断报告：把上游日志和关键判据拼成纯文本塞进 log_tail，前端直接显示。
+# 必须快（exec 通道 12s 硬超时），每条命令都套 timeout。
+diag_report() {
+    {
+        echo "== 时间 =="; date -Iseconds 2>/dev/null
+        echo; echo "== 进程（comm）=="
+        ps -eo pid=,ppid=,comm= 2>/dev/null | grep -E 'allplay|carplay' || echo "(无 allplay/carplay 进程)"
+        echo; echo "== runsv 服务状态 =="
+        if command -v sv >/dev/null 2>&1; then
+            timeout 4 sv status "$SVC" 2>&1 || echo "sv status 失败"
+        else
+            echo "sv 不可用"
+        fi
+        echo; echo "== supervise/pid =="
+        cat "$SUPERVISE_PID" 2>/dev/null || echo "(无)"
+        echo; echo "== /run/allplay-tesla/ready =="
+        cat "$READY" 2>/dev/null || echo "(缺失)"
+        echo; echo "== rootd socket / 7000 端口 =="
+        if [ -S /run/allplay-rootd.sock ]; then echo "socket: 存在"; else echo "socket: 缺失"; fi
+        timeout 4 ss -ltn 2>/dev/null | grep ':7000 ' || echo "7000: 未监听"
+        echo; echo "== QtCar AppBox（/usr/tesla/UI/apps）=="
+        ls -ld /usr/tesla/UI/apps "$UI_APP" 2>&1
+        if grep -q ' /usr/tesla/UI/apps ' /proc/mounts 2>/dev/null; then
+            echo "bind mount: 已挂载"
+        else
+            echo "bind mount: 未挂载（rootd 没做成 overlay，UI 插件不会被 QtCar 加载）"
+        fi
+        if [ -f "${STAGE}/apps/AllPlayView/libAllPlayView.so" ] && [ -f "${UI_APP}/libAllPlayView.so" ]; then
+            if cmp -s "${STAGE}/apps/AllPlayView/libAllPlayView.so" "${UI_APP}/libAllPlayView.so"; then
+                echo "libAllPlayView.so: 与 UI 目录一致"
+            else
+                echo "libAllPlayView.so: 与 UI 目录不一致"
+            fi
+        else
+            echo "libAllPlayView.so: 有一侧不存在"
+        fi
+        echo; echo "== /tmp/allplay-tesla/rootd.log（末尾 40 行）=="
+        tail -n 40 "${STAGE}/rootd.log" 2>/dev/null || echo "(无 rootd.log)"
+        echo; echo "== /tmp/allplay-tesla/media.log（末尾 30 行）=="
+        tail -n 30 "${STAGE}/media.log" 2>/dev/null || echo "(无 media.log)"
+        echo; echo "== /tmp/allplay-tesla/restart_media.log（末尾 20 行）=="
+        tail -n 20 "${STAGE}/restart_media.log" 2>/dev/null || echo "(无 restart_media.log)"
+        echo; echo "== 本次 start.log（末尾 25 行）=="
+        tail -n 25 "$START_LOG" 2>/dev/null || echo "(无 start.log)"
+    } 2>&1
 }
 
 print_status() {
@@ -214,6 +339,12 @@ case "$CMD" in
         ;;
     status)
         print_status status
+        ;;
+    diag)
+        rep="$(diag_report | json_escape | awk 'BEGIN{ORS=""}{print $0 "\\n"}')"
+        printf '{"ok":true,"context":"diag","app_id":"%s","running":%s,"last_error":"%s","log_tail":"%s"}\n' \
+            "$APP_ID" "$(is_running && echo true || echo false)" \
+            "$(cat "$LAST_ERR" 2>/dev/null | json_escape)" "$rep" >&3
         ;;
     save-state)
         sync_state_out
