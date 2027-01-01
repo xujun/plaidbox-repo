@@ -10,7 +10,7 @@
   "summary": "车机原生 CarPlay 接收端（AllPlay）的 PlaidBox 封装：有线/无线、无需外接盒子，包内自带完整运行载荷",
   "category": "media",
   "author": "community",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "min_store_version": "2.9.0",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
@@ -47,5 +47,5 @@
       "landscape"
     ]
   },
-  "changelog": "1.0.3: 对齐官方 allplay-deploy.sh 的启动顺序（先 sv restart qtcar 清旧注入态，再跑 restart_media.sh，成功后向 rootd 请求开热点与蓝牙）；上游 15 秒 ready 自检失败不再一律报 START_FAILED，单独区分 START_NOT_READY 并保留现场进程；新增“诊断日志”按钮，直接读 /tmp/allplay-tesla 下的 rootd.log、media.log、restart_media.log，加 ready/socket/7000 端口/UI 插件 bind mount 与 libAllPlayView.so 比对结果，不用 SSH 也能定位。1.0.2: 修「伴生服务返回内容异常」——PlaidBox 的 exec 通道执行 helper 时是 `timeout ... 2>&1`，stderr 会并进 stdout，任何一行杂音都会让前端 JSON.parse 整段失败。helper 现在把真正的 stdout 存到 fd3、把 fd1 指向日志，JSON 只走 fd3；前端也改成从后往前找第一行能解析的 JSON，并在失败时把 exit_code/uid/原始返回打到日志面板，便于定位。1.0.1: 前端端口写错（49510→PlaidBox 固定 49508）导致 ERR_CONNECTION_REFUSED；补 ./appstore-bridge.js 引用，否则按钮全报 NO_BRIDGE。1.0.0: PlaidBox 封装版 AllPlay（源码 37a2c25，x86_64/INFOZ），载荷随包持久化、开机铺回 /tmp 并拉起 restart_media.sh。"
+  "changelog": "1.0.4: 修实测到的真因——rootd 自己执行的 `mount --bind /tmp/allplay-tesla/ui-apps /usr/tesla/UI/apps` 在车机上返回 `mount() failed: No such file or directory`，于是 AppBox 插件永远上不了 QtCar、ready 自检必然失败。helper 现在启动前先清残留挂载、重建目标 dentry、自己把 overlay 挂上去（bind → -t none -o bind → --rbind 三连），全挂不上就退回直接复制 AllPlayView 到 /usr/tesla/UI/apps——rootd 只要看到 app.conf 就会跳过挂载继续注入；过程写 appbox.log，诊断里可见。1.0.3: 对齐官方 allplay-deploy.sh 的启动顺序（先 sv restart qtcar，再 restart_media.sh，成功后向 rootd 请求开热点与蓝牙）；上游 15 秒 ready 自检失败单独区分 START_NOT_READY 并保留现场；新增“诊断日志”按钮读 rootd.log/media.log/ready/socket/7000/UI 插件状态。1.0.2: 修「伴生服务返回内容异常」（stdout 只走 fd3 + 前端容错解析 + 启动后台化）。1.0.1: 前端端口改回 49508 并补 appstore-bridge.js 引用。1.0.0: PlaidBox 封装版 AllPlay（源码 37a2c25，x86_64/INFOZ）。"
 }

@@ -145,6 +145,71 @@ qtcar_restart() {
     sleep 8
 }
 
+# QtCar 只会从 /usr/tesla/UI/apps/AllPlayView 里加载界面插件，rootd 自己会用
+# `cp -a ... && mount --bind <overlay> /usr/tesla/UI/apps` 把包内那一份铺上去。
+# 车机上这条 mount 实测报 `mount() failed: No such file or directory`（旧挂载残留 /
+# 目标目录被重建），rootd 只在自己的 rootd.log 里留一句 preparing failed，
+# 结果是 ready / 7000 / socket 全过、插件却永远不出现。
+# 这里由 helper 提前替它挂好：bind 不行就退回到“直接复制文件”——rootd 只要能读到
+# UI_APP/app.conf 就会跳过挂载，照样继续做 sched4 注入。
+prepare_appbox_mount() {
+    local abl="${RUN_DIR}/appbox.log" ov rc
+    : >"$abl" 2>/dev/null || abl="/tmp/allplay-appbox.log"
+    {
+        echo "== 目标目录 =="
+        ls -ld /usr/tesla/UI /usr/tesla/UI/apps 2>&1
+        echo "-- 目标内容 --"
+        ls -la /usr/tesla/UI/apps 2>&1 | head -20
+        echo "-- /proc/mounts 相关行 --"
+        grep -F ' /usr/tesla/UI/apps' /proc/mounts 2>/dev/null || echo "(无)"
+        if [ -f "${UI_APP}/app.conf" ]; then
+            echo "app.conf 已可见，跳过挂载"
+        fi
+    } >>"$abl" 2>&1
+
+    if [ -f "${UI_APP}/app.conf" ]; then
+        log "appbox already visible, skip mount"
+        return 0
+    fi
+
+    # 清掉可能残留的绑定挂载，再确保目标目录是新建的 dentry
+    timeout 6 umount -l /usr/tesla/UI/apps >>"$abl" 2>&1 || true
+    mkdir -p "$UI_APP" >>"$abl" 2>&1 || true
+
+    ov="${STAGE}/ui-apps"
+    rm -rf "$ov" >>"$abl" 2>&1 || true
+    mkdir -p "$ov" >>"$abl" 2>&1 || true
+    cp -a /usr/tesla/UI/apps/. "$ov/" >>"$abl" 2>&1 || echo "警告：复制 /usr/tesla/UI/apps 内容失败" >>"$abl"
+    cp -a "${STAGE}/apps/AllPlayView/." "${ov}/AllPlayView/" >>"$abl" 2>&1 \
+        || echo "警告：复制 AllPlayView 到 overlay 失败" >>"$abl"
+    chmod -R a+rX "$ov" 2>/dev/null || true
+
+    mount --bind "$ov" /usr/tesla/UI/apps >>"$abl" 2>&1; rc=$?
+    echo "mount --bind rc=$rc" >>"$abl"
+    if [ "$rc" != "0" ]; then
+        mount -t none -o bind "$ov" /usr/tesla/UI/apps >>"$abl" 2>&1; rc=$?
+        echo "mount -t none -o bind rc=$rc" >>"$abl"
+    fi
+    if [ "$rc" != "0" ]; then
+        mount --rbind "$ov" /usr/tesla/UI/apps >>"$abl" 2>&1; rc=$?
+        echo "mount --rbind rc=$rc" >>"$abl"
+    fi
+    if [ -f "${UI_APP}/app.conf" ]; then
+        log "appbox mounted by helper (bind)"
+        return 0
+    fi
+
+    # 挂不上就直接把文件放进目标目录：rootd 只按 app.conf 是否存在判断
+    cp -a "${STAGE}/apps/AllPlayView/." "${UI_APP}/" >>"$abl" 2>&1; rc=$?
+    echo "copy fallback rc=$rc" >>"$abl"
+    if [ -f "${UI_APP}/app.conf" ]; then
+        log "appbox installed by copy (mount unavailable)"
+        return 0
+    fi
+    log "appbox unavailable: mount and copy both failed"
+    return 1
+}
+
 # 官方脚本成功后都会显式请求打开热点与蓝牙；rootd 没收到请求时不会开 SAP，
 # iPhone 就搜不到车机。放在 runit 服务起来之后发。
 request_radios() {
@@ -162,6 +227,7 @@ start_allplay() {
     if is_running; then clear_err; return 0; fi
     take_lock || { set_err START_BUSY; return 1; }
     if ! stage_payload ""; then drop_lock; return 1; fi
+    prepare_appbox_mount
     qtcar_restart
     : >"$START_LOG" 2>/dev/null || true
     log "restart_media.sh begin"
@@ -235,11 +301,18 @@ diag_report() {
         if [ -S /run/allplay-rootd.sock ]; then echo "socket: 存在"; else echo "socket: 缺失"; fi
         timeout 4 ss -ltn 2>/dev/null | grep ':7000 ' || echo "7000: 未监听"
         echo; echo "== QtCar AppBox（/usr/tesla/UI/apps）=="
-        ls -ld /usr/tesla/UI/apps "$UI_APP" 2>&1
-        if grep -q ' /usr/tesla/UI/apps ' /proc/mounts 2>/dev/null; then
-            echo "bind mount: 已挂载"
+        ls -ld /usr/tesla/UI /usr/tesla/UI/apps "$UI_APP" 2>&1
+        echo "-- 目标目录内容 --"
+        ls -la /usr/tesla/UI/apps 2>&1 | head -20
+        if grep -qF ' /usr/tesla/UI/apps' /proc/mounts 2>/dev/null; then
+            grep -F ' /usr/tesla/UI/apps' /proc/mounts 2>/dev/null | head -3
         else
             echo "bind mount: 未挂载（rootd 没做成 overlay，UI 插件不会被 QtCar 加载）"
+        fi
+        if [ -f "${UI_APP}/app.conf" ]; then
+            echo "app.conf: 可见（rootd 会跳过挂载）"
+        else
+            echo "app.conf: 不可见"
         fi
         if [ -f "${STAGE}/apps/AllPlayView/libAllPlayView.so" ] && [ -f "${UI_APP}/libAllPlayView.so" ]; then
             if cmp -s "${STAGE}/apps/AllPlayView/libAllPlayView.so" "${UI_APP}/libAllPlayView.so"; then
@@ -250,6 +323,8 @@ diag_report() {
         else
             echo "libAllPlayView.so: 有一侧不存在"
         fi
+        echo; echo "== /run/appstore/services/allplay.carplay/appbox.log（末尾 30 行）=="
+        tail -n 30 "${RUN_DIR}/appbox.log" 2>/dev/null || echo "(无 appbox.log)"
         echo; echo "== /tmp/allplay-tesla/rootd.log（末尾 40 行）=="
         tail -n 40 "${STAGE}/rootd.log" 2>/dev/null || echo "(无 rootd.log)"
         echo; echo "== /tmp/allplay-tesla/media.log（末尾 30 行）=="
@@ -329,6 +404,7 @@ case "$CMD" in
         [ "$CMD" = "repair" ] && stage_payload force >/dev/null 2>&1
         stop_allplay
         sleep 1
+        prepare_appbox_mount
         start_detached
         print_status command
         ;;
