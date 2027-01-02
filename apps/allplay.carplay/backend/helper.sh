@@ -170,6 +170,10 @@ wait_ready() {
 
 start() {
     sync_payload
+    # 没有在跑的时候，先摘掉残留挂载：上一次（旧版/中断的）卸载可能把 /usr/tesla/UI/apps
+    # 留成 //deleted 僵尸，占着挂载点导致 rootd 再 mount 报 ENOENT、图标全消失。
+    # 同理 /tmp/allplay-tesla 若有损坏的旧 bind 也在此清掉，下面 ensure_mount 会重新挂。
+    running || umount_ours
     ensure_mount
     runit_modes_restore      # 悬空的 runit 链先修好，否则 restart_media.sh 的 register_service 会直接失败
     if running; then return 0; fi
