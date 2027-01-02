@@ -14,6 +14,7 @@ set -uo pipefail
 APP_ID="allplay.carplay"
 PERSIST="/opt/games/usr/allplay-tesla"      # 我们拥有的持久目录（内容会被替换，目录本身不删）
 RUNDIR="/tmp/allplay-tesla"                 # 作者写死的运行目录，bind 到上面
+KEEP="/opt/games/usr/allplay-tesla-keep"    # 卸载/升级时暂存配对信息，别被清掉（商店更新会先调 uninstall）
 STATE="/opt/games/var/Plugin.${APP_ID}"     # 持久状态（不在 payload 里，卸载时才清）
 LOG="${STATE}/installer.log"
 INCOMING="${STATE}/incoming"                # 把作者新 tar 丢这里，自动升级
@@ -42,6 +43,74 @@ die() { log "ERROR $*"; printf 'ERROR %s\n' "$*"; exit 1; }
 
 mounted() { awk -v p="$RUNDIR" '$5==p{found=1} END{exit !found}' /proc/self/mountinfo; }
 
+# 摘掉所有“源在本应用持久目录里”的挂载：
+#   /tmp/allplay-tesla   —— 我们的 bind
+#   /usr/tesla/UI/apps   —— rootd 挂的（源是 PERSIST/ui-apps）
+# 必须先摘再清目录：如果直接清内容，活着的挂载就变成 //deleted 僵尸，
+# rootd 之后 mount /usr/tesla/UI/apps 会 ENOENT，连原厂图标一起消失。
+umount_ours() {
+    local mp i
+    for mp in $(awk '$4 ~ /^\/allplay-tesla(\/|$)/ && $5 != "/opt/games/usr/allplay-tesla" {print $5}' /proc/self/mountinfo); do
+        i=0
+        while [ "$i" -lt 5 ]; do
+            umount "$mp" 2>/dev/null && { log "umount $mp"; break; }
+            i=$((i + 1)); sleep 1
+        done
+        if [ "$i" -ge 5 ]; then
+            umount -l "$mp" 2>/dev/null && log "umount lazy $mp"
+        fi
+    done
+    return 0
+}
+
+# upstream 的 restart_media.sh 把 /run/runit/runsvdir/* 换成指向 /run/allplay-tesla/run-modes/<mode>。
+# 我们 uninstall 时如果直接 rm -rf /run/allplay-tesla，这些软链就悬空，runsvdir 的 current
+# 指不到目录 → sv/qtcar 全部找不到，连守护进程一起乱。删之前先把链子指回商店/固件的目录。
+# 也用于启动前自愈：上一次旧版 helper 卸载后留下的悬空链，在这里修回来。
+runit_modes_restore() {
+    local force="${1:-}" l name tgt base cand
+    for l in /run/runit/runsvdir/*; do
+        [ -L "$l" ] || continue
+        name=${l##*/}
+        tgt=$(readlink "$l" 2>/dev/null) || continue
+        case "$tgt" in
+            /run/allplay-tesla/run-modes/*) ;;
+            *) continue ;;
+        esac
+        base=${tgt##*/}
+        # 目标还在（我们自己的 run-modes 正常）就不动它；带 force 时卸载前强制还原
+        if [ -z "$force" ] && [ -d "$tgt" ]; then continue; fi
+        for cand in "/etc/sv/run-modes/$base" "/run/appstore/run-modes/$base"; do
+            [ -d "$cand" ] || continue
+            ln -sfn "$cand" "$l.restore.$$" 2>/dev/null && mv -Tf "$l.restore.$$" "$l" 2>/dev/null && log "runit link $name -> $cand"
+            break
+        done
+    done
+    return 0
+}
+
+# 配对信息（phone-state）在商店“更新”时会先跑 uninstall 被清掉，导致要重新配 iPhone。
+# 卸载/覆盖前先存一份到 KEEP，下次铺载荷后若发现是全新的 phone-state 再还原回去。
+save_phone_state() {
+    [ -s "${PERSIST}/phone-state/pairing_id" ] || return 0
+    mkdir -p "$KEEP" 2>/dev/null || return 0
+    rm -rf "${KEEP}/phone-state.new"
+    cp -a "${PERSIST}/phone-state" "${KEEP}/phone-state.new" 2>/dev/null || return 0
+    rm -rf "${KEEP}/phone-state"
+    mv "${KEEP}/phone-state.new" "${KEEP}/phone-state" 2>/dev/null || return 0
+    chmod 700 "$KEEP" "$KEEP/phone-state" 2>/dev/null
+    log "phone-state saved"
+}
+restore_phone_state() {
+    [ -s "${KEEP}/phone-state/pairing_id" ] || return 0
+    [ -s "${PERSIST}/phone-state/pairing_id" ] && return 0   # 已有配对，不覆盖
+    mkdir -p "${PERSIST}/phone-state" || return 0
+    cp -a "${KEEP}/phone-state/." "${PERSIST}/phone-state/" 2>/dev/null
+    chown -R tesla:tesla "${PERSIST}/phone-state" 2>/dev/null
+    chmod 700 "${PERSIST}/phone-state" 2>/dev/null
+    log "phone-state restored"
+}
+
 # /opt/games/usr 本身是 noexec,nosuid,nodev 挂载，bind 出来的 /tmp/allplay-tesla 会继承这些标志，
 # 结果 allplay-rootd 等二进制一执行就是 "Permission denied"（rootd.log 刷屏、图标永远不出现）。
 # 只对这一条 bind 挂载把 exec 放回来，源分区保持原样。
@@ -55,6 +124,7 @@ ensure_mount() {
         mount -o remount,exec "$RUNDIR" || die "remount exec $RUNDIR failed"
         log "remount exec $RUNDIR"
     fi
+    restore_phone_state
 }
 
 payload_version() { cat "${PKG_DIR}/payload/VERSION" 2>/dev/null | tr -d '[:space:]'; }
@@ -62,6 +132,7 @@ persist_version() { cat "${PERSIST}/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 pinned()          { [ -f "${STATE}/pinned" ]; }
 
 # 铺载荷：只清内容，绝不删目录本身 —— 目录 inode 一变，已有的 bind 挂载就会指向 //deleted
+# 清之前必须先停服务并摘掉挂在 PERSIST 上的挂载（/usr/tesla/UI/apps、/tmp/allplay-tesla）
 sync_payload() {
     local pv
     pv="$(payload_version)"
@@ -73,11 +144,15 @@ sync_payload() {
     fi
     [ -f "${PAYLOAD}/restart_media.sh" ] || die "payload missing: ${PAYLOAD}"
     log "install payload ${pv:-unknown} -> $PERSIST"
+    stop_service
+    save_phone_state
+    umount_ours
     find "$PERSIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} \; 2>/dev/null
     cp -a "${PAYLOAD}/." "$PERSIST/" || die "copy payload failed"
     chmod 755 "${PERSIST}/restart_media.sh" "${PERSIST}/inject/ptrace_call" 2>/dev/null
     chmod 755 "${PERSIST}"/bin/* 2>/dev/null
     printf '%s\n' "${pv:-unknown}" > "${PERSIST}/VERSION"
+    restore_phone_state
 }
 
 # 上游 run 脚本先 cd 到 bin 再 exec ./carplay-allplay --service，命令行里只有相对路径，
@@ -99,6 +174,7 @@ wait_ready() {
 start() {
     sync_payload
     ensure_mount
+    runit_modes_restore      # 悬空的 runit 链先修好，否则 restart_media.sh 的 register_service 会直接失败
     if running; then return 0; fi
     log "restart_media.sh begin"
     # 作者脚本自己会 setsid 分身 + flock 串行，我们只负责发起，不阻塞、不包超时
@@ -132,7 +208,8 @@ upgrade() {
 
     log "upgrade begin: $tar"
     stop_service
-    mounted && { umount "$RUNDIR" || die "upgrade: umount failed"; }
+    save_phone_state
+    umount_ours
     find "$PERSIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} \; 2>/dev/null
     cp -a "${src}/." "$PERSIST/" || { rm -rf "$tmp"; die "upgrade: 复制失败"; }
     chmod 755 "${PERSIST}/restart_media.sh" "${PERSIST}/inject/ptrace_call" 2>/dev/null
@@ -165,7 +242,9 @@ consume_incoming() {
 uninstall() {
     log "uninstall"
     stop_service
-    mounted && { umount "$RUNDIR" || true; }
+    save_phone_state
+    umount_ours
+    runit_modes_restore force        # 先把 runit 链还原，才能安全删掉 /run/allplay-tesla
     rm -rf /run/allplay-tesla /run/service/allplay 2>/dev/null
     rm -rf "${RUNDIR}" 2>/dev/null
     find "$PERSIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} \; 2>/dev/null

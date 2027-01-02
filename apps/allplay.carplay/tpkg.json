@@ -6,7 +6,7 @@
   "launcher_title_ascii": "AllPlay CarPlay",
   "summary": "车机原生 CarPlay（AllPlay）安装器：只做安装与守护，无网页、无面板、无本地 HTTP 服务；界面由 AllPlay 原生视图提供",
   "category": "media",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
   "min_store_version": "2.9.0",
@@ -25,5 +25,5 @@
   "runtime": {
     "allow_in_drive": true
   },
-  "changelog": "2.0.3：修复进程识别（上游以 ./carplay-allplay 相对路径启动，pgrep -f 全路径匹配不到，导致 status 误报未运行、reconcile 反复重启）；停止服务改用 sv 全路径。2.0.2：修复 bind 挂载继承 /opt/games/usr 的 noexec 导致 allplay-rootd 无法执行（Permission denied、无 AllPlay 图标）；挂载后自动 remount,exec。2.0.1：安装路径不再写死商店目录名，按包自身位置定位 payload/helper；兼容上游 payload 平铺布局。2.0.0：去掉 webapp 面板与本地网页服务，商店侧只做安装与守护；运行目录通过 bind 持久化；支持把上游新包丢进 incoming 自动升级"
+  "changelog": "2.0.4：修复商店更新（先调 uninstall）后无图标——清持久目录前先摘掉 /usr/tesla/UI/apps 挂载，避免 //deleted 僵尸挂载导致 rootd 挂载失败、全部图标消失；删 /run/allplay-tesla 前先把 runit 模式软链还原回系统目录（否则 qtcar 等都找不到）；配对信息 phone-state 更新前先备份到 allplay-tesla-keep，铺完载荷再还原，更新不用重新配 iPhone。2.0.3：进程识别改按 comm；stop 用 sv 全路径。2.0.2：bind 后自动 remount,exec（/opt/games/usr 是 noexec）。2.0.1：安装路径不写死商店目录名。2.0.0：去掉 webapp 面板与本地网页服务，只做安装与守护"
 }
