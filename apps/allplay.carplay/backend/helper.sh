@@ -49,16 +49,13 @@ mounted() { awk -v p="$RUNDIR" '$5==p{found=1} END{exit !found}' /proc/self/moun
 # 必须先摘再清目录：如果直接清内容，活着的挂载就变成 //deleted 僵尸，
 # rootd 之后 mount /usr/tesla/UI/apps 会 ENOENT，连原厂图标一起消失。
 umount_ours() {
-    local mp i
-    for mp in $(awk '$4 ~ /^\/allplay-tesla(\/|$)/ && $5 != "/opt/games/usr/allplay-tesla" {print $5}' /proc/self/mountinfo); do
-        i=0
-        while [ "$i" -lt 5 ]; do
-            umount "$mp" 2>/dev/null && { log "umount $mp"; break; }
-            i=$((i + 1)); sleep 1
-        done
-        if [ "$i" -ge 5 ]; then
-            umount -l "$mp" 2>/dev/null && log "umount lazy $mp"
-        fi
+    local mp
+    # 挂得深的先摘；商店给钩子的超时只有 8 秒，不能在这里长等
+    for mp in $(awk '$4 ~ /^\/allplay-tesla(\/|$)/ && $5 != "/opt/games/usr/allplay-tesla" {print length($5), $5}' /proc/self/mountinfo | sort -rn | awk '{print $2}'); do
+        if umount "$mp" 2>/dev/null; then log "umount $mp"; continue; fi
+        sleep 0.3
+        if umount "$mp" 2>/dev/null; then log "umount $mp"; continue; fi
+        umount -l "$mp" 2>/dev/null && log "umount lazy $mp"
     done
     return 0
 }
@@ -185,12 +182,15 @@ start() {
 stop_service() {
     log "stop requested"
     # sv 的默认服务目录里没有 allplay，必须给 /run/allplay-tesla/sv/allplay 全路径
+    # 商店调钩子只给 8 秒，sv 的等待压到 2 秒
     if command -v sv >/dev/null 2>&1; then
-        sv -w 15 down /run/allplay-tesla/sv/allplay >>"$LOG" 2>&1 || true
+        sv -w 2 down /run/allplay-tesla/sv/allplay >>"$LOG" 2>&1 || true
     fi
-    sleep 1
+    sleep 0.3
     local p
     for p in $(all_pids); do kill "$p" 2>/dev/null || true; done
+    sleep 0.3
+    for p in $(all_pids); do kill -9 "$p" 2>/dev/null || true; done
     return 0
 }
 
@@ -249,7 +249,7 @@ uninstall() {
     rm -rf "${RUNDIR}" 2>/dev/null
     find "$PERSIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} \; 2>/dev/null
     rm -f "${STATE}/pinned" "${STATE}/fail_count" 2>/dev/null
-    sv restart qtcar 2>/dev/null || true
+    sv -w 3 restart qtcar 2>/dev/null || true
     return 0
 }
 
@@ -292,7 +292,8 @@ case "${1:-status}" in
     stop)      stop_service; status ;;
     upgrade)   upgrade "${2:-}"; status ;;
     uninstall) uninstall ;;
-    on-stop)   log "on-stop"; exit 0 ;;
+    on-stop)      log "on-stop"; exit 0 ;;
+    on-uninstall) log "on-uninstall"; save_phone_state; exit 0 ;;
     *)         status ;;
 esac
 exit 0
