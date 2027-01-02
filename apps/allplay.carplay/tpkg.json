@@ -6,7 +6,7 @@
   "launcher_title_ascii": "AllPlay CarPlay",
   "summary": "车机原生 CarPlay（AllPlay）安装器：只做安装与守护，无网页、无面板、无本地 HTTP 服务；界面由 AllPlay 原生视图提供",
   "category": "media",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
   "min_store_version": "2.9.0",
@@ -25,5 +25,5 @@
   "runtime": {
     "allow_in_drive": true
   },
-  "changelog": "2.0.1：安装路径不再写死商店目录名，按包自身位置定位 payload/helper；兼容上游 payload 平铺布局。2.0.0：去掉 webapp 面板与本地网页服务，商店侧只做安装与守护；运行目录通过 bind 持久化；支持把上游新包丢进 incoming 自动升级"
+  "changelog": "2.0.2：修复 bind 挂载继承 /opt/games/usr 的 noexec 导致 allplay-rootd 无法执行（Permission denied、无 AllPlay 图标）；挂载后自动 remount,exec。2.0.1：安装路径不再写死商店目录名，按包自身位置定位 payload/helper；兼容上游 payload 平铺布局。2.0.0：去掉 webapp 面板与本地网页服务，商店侧只做安装与守护；运行目录通过 bind 持久化；支持把上游新包丢进 incoming 自动升级"
 }

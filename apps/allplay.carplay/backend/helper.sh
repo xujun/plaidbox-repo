@@ -42,15 +42,23 @@ die() { log "ERROR $*"; printf 'ERROR %s\n' "$*"; exit 1; }
 
 mounted() { awk -v p="$RUNDIR" '$5==p{found=1} END{exit !found}' /proc/self/mountinfo; }
 
+# /opt/games/usr 本身是 noexec,nosuid,nodev 挂载，bind 出来的 /tmp/allplay-tesla 会继承这些标志，
+# 结果 allplay-rootd 等二进制一执行就是 "Permission denied"（rootd.log 刷屏、图标永远不出现）。
+# 只对这一条 bind 挂载把 exec 放回来，源分区保持原样。
 ensure_mount() {
     mkdir -p "$PERSIST" "$RUNDIR" || die "mkdir failed"
-    mounted && return 0
-    mount --bind "$PERSIST" "$RUNDIR" || die "bind mount $PERSIST -> $RUNDIR failed"
-    log "bind $PERSIST -> $RUNDIR"
+    if ! mounted; then
+        mount --bind "$PERSIST" "$RUNDIR" || die "bind mount $PERSIST -> $RUNDIR failed"
+        log "bind $PERSIST -> $RUNDIR"
+    fi
+    if awk -v p="$RUNDIR" '$5==p && $6 ~ /(^|,)noexec(,|$)/{bad=1} END{exit !bad}' /proc/self/mountinfo; then
+        mount -o remount,exec "$RUNDIR" || die "remount exec $RUNDIR failed"
+        log "remount exec $RUNDIR"
+    fi
 }
 
-payload_version() { tr -d '[:space:]' < "${PKG_DIR}/payload/VERSION" 2>/dev/null; }
-persist_version() { tr -d '[:space:]' < "${PERSIST}/VERSION" 2>/dev/null; }
+payload_version() { cat "${PKG_DIR}/payload/VERSION" 2>/dev/null | tr -d '[:space:]'; }
+persist_version() { cat "${PERSIST}/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 pinned()          { [ -f "${STATE}/pinned" ]; }
 
 # 铺载荷：只清内容，绝不删目录本身 —— 目录 inode 一变，已有的 bind 挂载就会指向 //deleted
