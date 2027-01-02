@@ -36,6 +36,8 @@ while :; do
     printf '{"app_id":"%s","pid":%d,"ts":%d}\n' "$APP_ID" "$$" "$(date +%s)" \
         > "$SVC_DIR/heartbeat.json.tmp.$$" 2>/dev/null \
         && mv -f "$SVC_DIR/heartbeat.json.tmp.$$" "$SVC_DIR/heartbeat.json" 2>/dev/null
+    # 开关记忆：每 5 秒观察一次 rootd 状态快照（记录手动拨的热点/SIM 共享，rootd 重启后拨回去）
+    [ -n "$HELPER" ] && /bin/bash "$HELPER" prefs >/dev/null 2>&1
     if [ $((i % 6)) -eq 0 ] && [ -n "$HELPER" ]; then
         /bin/bash "$HELPER" reconcile >/dev/null 2>&1
     fi

@@ -6,7 +6,7 @@
   "launcher_title_ascii": "AllPlay CarPlay",
   "summary": "车机原生 CarPlay（AllPlay）安装器：只做安装与守护，无网页、无面板、无本地 HTTP 服务；界面由 AllPlay 原生视图提供",
   "category": "media",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "glyph": "CarPlay",
   "color": "linear-gradient(135deg,#7c3aed,#2563eb)",
   "min_store_version": "2.9.0",
@@ -25,5 +25,5 @@
   "runtime": {
     "allow_in_drive": true
   },
-  "changelog": "2.0.6：未运行时启动前先摘残留挂载（自愈 /usr/tesla/UI/apps 僵尸挂载，占着挂载点会让 rootd mount ENOENT、图标全消失）；2.0.5：适配商店 8 秒钩子超时（sv down/umount 不再长等，on-uninstall 钩子先备份配对信息）；2.0.4：修复商店更新（先调 uninstall）后无图标——清持久目录前先摘掉 /usr/tesla/UI/apps 挂载，避免 //deleted 僵尸挂载导致 rootd 挂载失败、全部图标消失；删 /run/allplay-tesla 前先把 runit 模式软链还原回系统目录（否则 qtcar 等都找不到）；配对信息 phone-state 更新前先备份到 allplay-tesla-keep，铺完载荷再还原，更新不用重新配 iPhone。2.0.3：进程识别改按 comm；stop 用 sv 全路径。2.0.2：bind 后自动 remount,exec（/opt/games/usr 是 noexec）。2.0.1：安装路径不写死商店目录名。2.0.0：去掉 webapp 面板与本地网页服务，只做安装与守护"
+  "changelog": "2.0.7：开关记忆（不改作者 payload）——商店伴生服务每 5 秒读 rootd 状态快照，记住你手动拨的「Wi-Fi 热点」和「热点共享 SIM 流量」（存 /opt/games/var/Plugin.allplay.carplay/pref.*，重启/更新不丢）；rootd 重启被作者复位后，用作者自带的 allplay-rootd --request hotspot on / sim-share on 自动拨回去（首次安装无记录仍保持作者默认全关）；2.0.6：未运行时启动前先摘残留挂载（自愈 /usr/tesla/UI/apps 僵尸挂载，占着挂载点会让 rootd mount ENOENT、图标全消失）；2.0.5：适配商店 8 秒钩子超时（sv down/umount 不再长等，on-uninstall 钩子先备份配对信息）；2.0.4：修复商店更新（先调 uninstall）后无图标——清持久目录前先摘掉 /usr/tesla/UI/apps 挂载，避免 //deleted 僵尸挂载导致 rootd 挂载失败、全部图标消失；删 /run/allplay-tesla 前先把 runit 模式软链还原回系统目录（否则 qtcar 等都找不到）；配对信息 phone-state 更新前先备份到 allplay-tesla-keep，铺完载荷再还原，更新不用重新配 iPhone。2.0.3：进程识别改按 comm；stop 用 sv 全路径。2.0.2：bind 后自动 remount,exec（/opt/games/usr 是 noexec）。2.0.1：安装路径不写死商店目录名。2.0.0：去掉 webapp 面板与本地网页服务，只做安装与守护"
 }

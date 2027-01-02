@@ -8,7 +8,7 @@
 #      这样配对记录、日志、缓存都原地持久，重启不丢 iPhone 配对。
 #   4. 作者发新版时，把新 tar 丢进 incoming/ 就自动升级，不用改包、不用重新签名。
 #
-# 子命令：boot | reconcile | start | stop | upgrade <tar.gz> | status | uninstall
+# 子命令：boot | reconcile | start | stop | upgrade <tar.gz> | status | uninstall | prefs
 set -uo pipefail
 
 APP_ID="allplay.carplay"
@@ -106,6 +106,127 @@ restore_phone_state() {
     chown -R tesla:tesla "${PERSIST}/phone-state" 2>/dev/null
     chmod 700 "${PERSIST}/phone-state" 2>/dev/null
     log "phone-state restored"
+}
+
+# ---------------------------------------------------------------------------
+# 开关记忆（2.0.7）
+# 作者原版 rootd 每次重启都会把「Wi-Fi 热点」和「热点共享 SIM 流量」复位成关：
+#   - 状态文件 /run/allplay-rootd.state 在 tmpfs，重启即清；
+#   - rootd_state_open() 明确写着 Never restore a previous sharing request（SIM 共享永不恢复）。
+# 这里不动作者 payload 一个字节，只在商店伴生服务里做一层“记忆”：
+#   1) 每 5 秒读一次 rootd 发布的只读状态快照（/run/allplay-rootd.state，v5：
+#      v5 <蓝牙> <热点> <pending> <hci> <role> <wifi> <va-block> <sim_share> <mfi>）；
+#   2) 某个值连续两轮（≥10 秒）不变且与基线不同，才认定是你手动拨的开关，记到持久目录
+#      （/opt/games/var/Plugin.allplay.carplay/pref.hotspot、pref.sim，重启/更新都不清）；
+#   3) rootd 换新 pid 后，若你上次开着、现在却被复位成关，就用作者自带的正式控制命令
+#      allplay-rootd --request hotspot on / --request sim-share on 拨回去（每个 rootd 实例
+#      最多试 2 次，热点间隔 40 秒、共享间隔 15 秒）。
+# 首次安装没有记录 → 保持作者默认（都关）；只有你手动开过才记、才会恢复。
+RSTATE="/run/allplay-rootd.state"
+RSOCK="/run/allplay-rootd.sock"
+
+# 输出 "<热点> <sim共享>"（热点 -1/0/1，sim -1 不可用/0 关/>0 已请求），读不到返回 1
+state_now() {
+    local line
+    IFS= read -r line < "$RSTATE" 2>/dev/null || return 1
+    set -- $line
+    case "${1:-}" in v4|v5) ;; *) return 1 ;; esac
+    case "$(printf '%s' "${9:-}" | tr -d '[:space:]')" in ''|*[!0-9-]*) return 1 ;; esac
+    printf '%s %s\n' "${3:-x}" "$(printf '%s' "${9:-x}" | tr -d '[:space:]')"
+}
+
+pref_get() {
+    local f="${STATE}/pref.$1"
+    [ -f "$f" ] || return 0
+    tr -d '[:space:]' < "$f" 2>/dev/null
+}
+
+pref_set() {
+    local cur
+    cur="$(pref_get "$1")"
+    [ "$cur" = "$2" ] && return 0
+    printf '%s\n' "$2" > "${STATE}/pref.$1.tmp.$$" &&
+        mv -f "${STATE}/pref.$1.tmp.$$" "${STATE}/pref.$1" && log "pref $1=$2"
+}
+
+# 用作者自带的 --request 控制口（UDP 到 /run/allplay-rootd.sock），参数必须是 on/off
+rootd_request() {
+    ( cd "${RUNDIR}/bin" 2>/dev/null && ./allplay-rootd --request "$1" "$2" ) >>"$LOG" 2>&1
+}
+
+prefs_restore() {
+    local pid="$1" sh="$2" ss="$3" now="$4"
+    local ph ps rp rh rt rs st sent=0
+    ph="$(pref_get hotspot)"; ps="$(pref_get sim)"
+    if [ "$ph" != "1" ] && [ "$ps" != "1" ]; then return 0; fi
+    [ -S "$RSOCK" ] || return 0
+    [ -x "${RUNDIR}/bin/allplay-rootd" ] || return 0
+    set -- $(cat "${STATE}/switch-restore" 2>/dev/null)
+    if [ "${1:-}" != "$pid" ]; then rp="$pid"; rh=0; rt=0; rs=0; st=0
+    else rp="$1"; rh="${2:-0}"; rt="${3:-0}"; rs="${4:-0}"; st="${5:-0}"; fi
+    # 热点：上次是你开着（pref=1），而 rootd 现在报实际是关（sh=0）→ 拨回去
+    if [ "$ph" = "1" ] && [ "$sh" = "0" ] && [ "$rh" -lt 2 ] && [ $((now - rt)) -ge 40 ]; then
+        if rootd_request hotspot on; then
+            rh=$((rh + 1)); rt="$now"; sent=1
+            log "pref restore: request hotspot on (#$rh)"
+        fi
+    fi
+    # SIM 共享放在热点恢复之后：等热点已经起来（sh=1）或热点这次不再恢复/已放弃再发，
+    # 避免两条请求挤在同一轮——热点开启会阻塞 rootd 主循环十几秒，共享请求 3 秒就过期
+    if [ "$ps" = "1" ] && [ "$ss" = "0" ] && [ "$rs" -lt 2 ] && [ $((now - st)) -ge 15 ] && [ "$sent" = "0" ] &&
+        { [ "$sh" = "1" ] || [ "$ph" != "1" ] || [ "$rh" -ge 2 ]; }; then
+        if rootd_request sim-share on; then
+            rs=$((rs + 1)); st="$now"
+            log "pref restore: request sim-share on (#$rs)"
+        fi
+    fi
+    printf '%s %s %s %s %s\n' "$pid" "$rh" "$rt" "$rs" "$st" > "${STATE}/switch-restore.tmp.$$" &&
+        mv -f "${STATE}/switch-restore.tmp.$$" "${STATE}/switch-restore"
+    return 0
+}
+
+# 伴生服务每 5 秒调一次：观察 rootd 状态快照 → 记录你手动拨的开关 → 必要时恢复
+prefs_tick() {
+    local pid line h s now sh ss ch cs cn_h cn_s
+    pid="$(pgrep -x allplay-rootd 2>/dev/null | head -n 1)"
+    if [ -z "$pid" ]; then rm -f "${STATE}/switch-seen"; return 0; fi
+    line="$(state_now)" || return 0
+    set -- $line; h="$1"; s="$2"
+    case "$h" in 0|1) ;; *) h="?" ;; esac        # -1 = 还没探测到，当未知
+    case "$s" in 0) ;; -1) s="?" ;; [1-9]) s="1" ;; *) s="?" ;; esac
+    now="$(date +%s)"
+    set -- $(cat "${STATE}/switch-seen" 2>/dev/null)
+    if [ "${1:-}" != "$pid" ]; then
+        # 新的 rootd 实例：先只记 pid，下一轮（≥5 秒后）再取基线，避开启动瞬间 /run 里残留的旧快照
+        printf '%s - - - - 0 0\n' "$pid" > "${STATE}/switch-seen"
+        rm -f "${STATE}/switch-restore"
+        return 0
+    fi
+    sh="${2:--}"; ss="${3:--}"; ch="${4:--}"; cs="${5:--}"; cn_h="${6:-0}"; cn_s="${7:-0}"
+    # 热点 0/1：连续两轮一致才采信；首次拿到的有效值只做基线，不写偏好
+    if [ "$h" != "?" ]; then
+        if [ "$sh" = "-" ] || [ "$h" = "$sh" ]; then
+            [ "$sh" = "-" ] && sh="$h"
+            ch="$h"; cn_h=0
+        else
+            if [ "$h" = "$ch" ]; then cn_h=$((cn_h + 1)); else ch="$h"; cn_h=1; fi
+            if [ "$cn_h" -ge 2 ]; then sh="$h"; cn_h=0; pref_set hotspot "$h"; fi
+        fi
+    fi
+    # SIM 共享 0/1：0=关，>0=已请求（含等待热点/等待蜂窝/共享中/配置异常）
+    if [ "$s" != "?" ]; then
+        if [ "$ss" = "-" ] || [ "$s" = "$ss" ]; then
+            [ "$ss" = "-" ] && ss="$s"
+            cs="$s"; cn_s=0
+        else
+            if [ "$s" = "$cs" ]; then cn_s=$((cn_s + 1)); else cs="$s"; cn_s=1; fi
+            if [ "$cn_s" -ge 2 ]; then ss="$s"; cn_s=0; pref_set sim "$s"; fi
+        fi
+    fi
+    printf '%s %s %s %s %s %s %s\n' "$pid" "$sh" "$ss" "$ch" "$cs" "$cn_h" "$cn_s" > "${STATE}/switch-seen.tmp.$$" &&
+        mv -f "${STATE}/switch-seen.tmp.$$" "${STATE}/switch-seen"
+    # 先记录再恢复：这样你刚手动关掉的那一轮不会又被拨回去
+    prefs_restore "$pid" "$sh" "$ss" "$now"
 }
 
 # /opt/games/usr 本身是 noexec,nosuid,nodev 挂载，bind 出来的 /tmp/allplay-tesla 会继承这些标志，
@@ -293,6 +414,7 @@ case "${1:-status}" in
         fi
         ;;
     start)     start;      wait_ready && log "start ok"  || log "start failed"; status ;;
+    prefs)     prefs_tick ;;
     stop)      stop_service; status ;;
     upgrade)   upgrade "${2:-}"; status ;;
     uninstall) uninstall ;;
