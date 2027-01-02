@@ -80,7 +80,10 @@ sync_payload() {
     printf '%s\n' "${pv:-unknown}" > "${PERSIST}/VERSION"
 }
 
-running() { pgrep -f "${RUNDIR}/bin/carplay-allplay" >/dev/null 2>&1; }
+# 上游 run 脚本先 cd 到 bin 再 exec ./carplay-allplay --service，命令行里只有相对路径，
+# 所以不能用 pgrep -f 全路径，只能按进程名（comm）认。
+running() { pgrep -x carplay-allplay >/dev/null 2>&1; }
+all_pids() { pgrep -x allplay-rootd 2>/dev/null; pgrep -x allplay-usb 2>/dev/null; pgrep -x carplay-allplay 2>/dev/null; pgrep -x carplay-view 2>/dev/null; }
 
 wait_ready() {
     local i=0
@@ -105,12 +108,13 @@ start() {
 
 stop_service() {
     log "stop requested"
+    # sv 的默认服务目录里没有 allplay，必须给 /run/allplay-tesla/sv/allplay 全路径
     if command -v sv >/dev/null 2>&1; then
-        sv -w 15 down allplay >>"$LOG" 2>&1 || true
+        sv -w 15 down /run/allplay-tesla/sv/allplay >>"$LOG" 2>&1 || true
     fi
     sleep 1
     local p
-    for p in $(pgrep -f "${RUNDIR}/bin/" 2>/dev/null); do kill "$p" 2>/dev/null || true; done
+    for p in $(all_pids); do kill "$p" 2>/dev/null || true; done
     return 0
 }
 
@@ -172,7 +176,7 @@ uninstall() {
 
 status() {
     local pids
-    pids="$(pgrep -f "${RUNDIR}/bin/" 2>/dev/null | tr '\n' ' ')"
+    pids="$(all_pids | tr '\n' ' ')"
     printf 'app=%s version=%s pinned=%s mounted=%s running=%s pids=%s\n' \
         "$APP_ID" "$(persist_version)" "$(pinned && echo yes || echo no)" \
         "$(mounted && echo yes || echo no)" "$(running && echo yes || echo no)" "${pids:-none}"
